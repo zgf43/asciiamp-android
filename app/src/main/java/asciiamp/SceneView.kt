@@ -1,0 +1,160 @@
+package io.github.zgf43.asciiamp
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.view.Choreographer
+import android.view.View
+import android.widget.SeekBar
+
+const val BACKGROUND = 0xFF0B0F0C.toInt()
+const val TEXT = 0xFFD5E5D9.toInt()
+const val DIM_TEXT = 0xFF7C8C80.toInt()
+const val MAIN = 0xFF5AF78E.toInt()
+const val ACCENT = 0xFFF3C969.toInt()
+
+/** Dim, then 16 steps from low over middle to high, then the highlight: the green theme. */
+private val PALETTE = IntArray(18) { i ->
+    fun mix(a: Int, b: Int, part: Float) = Color.rgb(
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * part).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * part).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * part).toInt(),
+    )
+    val way = (i - 1) / 15f * 2
+    when {
+        i == 0 -> 0xFF4C5750.toInt()
+        i == 17 -> 0xFFF4FFF7.toInt()
+        way < 1 -> mix(MAIN, 0xFFF3E969.toInt(), way)
+        else -> mix(0xFFF3E969.toInt(), 0xFFFF5F5F.toInt(), way - 1)
+    }
+}
+
+/** Draws the scene 30 times a second while there is music, and nothing once it has settled. */
+class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
+    var playing = false
+        set(value) { field = value; if (value) wake() }
+
+    // Without linear text every letter is rounded to whole pixels, and long rows drift.
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
+        .apply { typeface = Typeface.MONOSPACE }
+    private var rate = 0
+    private var spectrum = Spectrum(44100, Lofi.BANDS)
+    private var rhythm = Rhythm()
+    private val around = FloatArray(Spectrum.SIZE)
+    private var before = FloatArray(0)
+    private var lofi: Lofi? = null
+    private var cellWide = 0f
+    private var cellHigh = 0f
+    private var last = 0L
+    private var heard = 0.0
+    private var stopAt = 0L
+    private var running = false
+
+    init { contentDescription = "A girl with headphones nods to the music by a window at night" }
+
+    fun wake() {
+        if (!running) { running = true; last = 0; Choreographer.getInstance().postFrameCallback(this) }
+    }
+
+    fun sleep() { running = false; Choreographer.getInstance().removeFrameCallback(this) }
+
+    override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
+        if (w == 0 || h == 0) return
+        // Everything fits across; a wide window gets smaller letters, so that she fits as well.
+        cellWide = minOf(w / COLUMNS.toFloat(), h / ROWS / 1.9f)
+        cellHigh = cellWide * 1.9f
+        paint.textSize = 100f
+        paint.textSize = 100f * cellWide / paint.measureText("M")
+        lofi = Lofi((w / cellWide).toInt(), (h / cellHigh).toInt()).also { it.draw(spectrum.levels, false, null, 0f) }
+    }
+
+    override fun doFrame(now: Long) {
+        if (!running) return
+        Choreographer.getInstance().postFrameCallback(this)
+        if (playing) stopAt = now + SETTLE
+        else if (now > stopAt) return sleep()
+        if (last == 0L) last = now - FRAME
+        if (now - last < FRAME - 4_000_000) return
+        val dt = ((now - last) / 1e9f).coerceAtMost(0.1f)
+        last = now
+        listen(dt)
+        invalidate()
+    }
+
+    /** One step of the picture. */
+    fun listen(dt: Float) {
+        if (rate != Heard.rate) {
+            rate = Heard.rate
+            spectrum = Spectrum(rate, Lofi.BANDS)
+            rhythm = Rhythm().apply { lead = LEAD }
+            before = FloatArray(rate / 5)
+        }
+        val seconds = Heard.seconds()
+        val passed = seconds - heard // by the sound's own clock, so that beats do not drift
+        heard = seconds
+        Heard.read(around, seconds, around.size / 2)
+        Heard.read(before, seconds)
+        spectrum.update(around, dt)
+        val beat = rhythm.update(before, rate, if (passed in 0.0..0.1) passed else dt.toDouble())
+        lofi?.draw(spectrum.levels, beat, rhythm.phase, dt)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val scene = lofi ?: return
+        val left = (width - scene.width * cellWide) / 2
+        val rise = -paint.ascent() * cellHigh / maxOf(1f, paint.descent() - paint.ascent())
+        for (y in 0 until scene.height) {
+            var x = 0
+            while (x < scene.width) {
+                val from = x
+                val at = y * scene.width
+                val color = scene.colors[at + from]
+                while (x < scene.width && scene.colors[at + x] == color) x++
+                paint.color = PALETTE[color.toInt()]
+                canvas.drawText(scene.chars, at + from, x - from, left + from * cellWide, y * cellHigh + rise, paint)
+            }
+        }
+    }
+
+    private companion object {
+        const val COLUMNS = 44
+        const val ROWS = 26
+        const val FRAME = 33_333_333L
+        const val SETTLE = 5_000_000_000L
+        const val LEAD = 3 // steps of 10 ms until the picture is on the screen
+    }
+}
+
+/** 01:23 [#####>-----] 04:56, in seconds. Everything but the looks is an ordinary SeekBar. */
+class SeekLine(context: Context) : SeekBar(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.MONOSPACE
+        textSize = 14 * resources.displayMetrics.density
+        color = MAIN
+    }
+    private val letter = paint.measureText("M")
+
+    init {
+        contentDescription = "Place in the song"
+        background = null
+        thumb = null
+        val side = (9 * letter).toInt()
+        setPadding(side, 0, side, 0)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val room = ((width - paddingLeft - paddingRight) / letter).toInt()
+        if (room < 1) return
+        val done = (progress.toLong() * (room - 1) / maxOf(1, max)).toInt()
+        val y = height / 2 + paint.textSize / 3
+        canvas.drawText("[" + "#".repeat(done) + ">" + "-".repeat(room - 1 - done) + "]", paddingLeft - letter, y, paint)
+        val now = clock(progress)
+        canvas.drawText(now, paddingLeft - (now.length + 1.5f) * letter, y, paint)
+        canvas.drawText(clock(max), width - paddingRight + 1.5f * letter, y, paint)
+    }
+}
+
+fun clock(seconds: Int) = if (seconds < 3600) "%02d:%02d".format(seconds / 60, seconds % 60)
+else "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
