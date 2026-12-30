@@ -33,11 +33,14 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
+import java.io.IOException
 import kotlin.concurrent.thread
 
 /** Tabs with lists above a small player, and a page with the scene. */
@@ -47,11 +50,14 @@ class MainActivity : Activity() {
         val options: List<Pair<String, () -> Unit>>, val open: () -> Unit,
     )
 
-    private val names = listOf("queue", "folders", "albums", "artists", "songs")
+    private val names = listOf("queue", "folders", "albums", "artists", "songs", "lists")
     private var tracks = emptyList<Track>()
     private var hollow = 0
     private var tab = 4
+    private lateinit var playlists: Playlists
+    private var playlist: String? = null // the name, if the open group is one
     private var group: Group? = null
+        set(value) { field = value; if (value == null) playlist = null }
     private var rows = emptyList<Row>()
     internal var player: Player? = null
         private set
@@ -104,6 +110,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        playlists = Playlists(File(filesDir, "playlists.json"))
         setContentView(build())
         choose(tab)
         show()
@@ -167,6 +174,7 @@ class MainActivity : Activity() {
     }
 
     private fun fill() {
+        playlist?.let { group = groupOf(it) }
         val group = group
         val now = player?.currentMediaItem?.mediaId
         val words = search.text.trim().toString()
@@ -176,6 +184,7 @@ class MainActivity : Activity() {
             tab == 1 -> groups(folders(tracks).filter { matches(plain(it.name), words) })
             tab == 2 -> groups(albums(tracks).filter { matches(plain("${it.name} ${it.detail}"), words) })
             tab == 3 -> groups(artists(tracks).filter { matches(plain(it.name), words) })
+            tab == 5 -> playlists.names.filter { matches(plain(it), words) }.map(::playlistRow)
             words.isNotEmpty() -> songs(tracks.filter { matches(it.plain, words) }, now)
             hollow == 0 -> songs(tracks, now)
             else -> songs(tracks, now) + Row(if (hollow == 1) "1 empty file left out" else "$hollow empty files left out", "0 bytes: there is no sound in them", options = emptyList()) {}
@@ -189,12 +198,14 @@ class MainActivity : Activity() {
             !mayRead(this) -> "asciiamp needs to see your music.\n\n[ allow ]"
             tab == 0 -> "The queue is empty.\nTap a song to start."
             words.isNotEmpty() -> "Nothing found for \"$words\"."
+            tab == 5 && group == null -> "No playlists yet.\nPress and hold a song to start one."
+            group != null -> "This playlist is empty."
             else -> "No music found on this phone."
         }
     }
 
     private fun songs(from: List<Track>, now: String?) = from.mapIndexed { i, track ->
-        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, adding(listOf(track))) { play(from, i) }
+        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, adding(listOf(track)) + taking(track)) { play(from, i) }
     }
 
     private fun groups(from: List<Group>) = from.map {
@@ -205,12 +216,88 @@ class MainActivity : Activity() {
         }
     }
 
+    // ----------------------------------------------------------- playlists
+
+    private fun groupOf(name: String): Group {
+        val known = tracks.associateBy { it.path }
+        val paths = playlists[name]
+        val found = paths.mapNotNull { known[it] }
+        val missing = paths.size - found.size
+        return Group(name, count(found.size) + if (missing > 0) ", $missing not on the phone now" else "", found)
+    }
+
+    private fun playlistRow(name: String): Row {
+        val about = groupOf(name)
+        val options = listOf("play" to { play(about.tracks, 0) }) + adding(about.tracks) + listOf(
+            "rename" to { askName("Rename $name", name) { new ->
+                if (new != name && !new.equals(name, true) && new in playlists) say("There already is a playlist called $new")
+                else keep { playlists.rename(name, new) }
+            } },
+            "delete playlist" to {
+                AlertDialog.Builder(this).setTitle("Delete $name?").setMessage("The songs themselves stay on the phone.")
+                    .setPositiveButton("delete") { _, _ -> keep { playlists.delete(name) } }
+                    .setNegativeButton("cancel", null).show()
+                Unit
+            },
+        )
+        return Row(name, about.detail, options = options) {
+            playlist = name
+            fill()
+            list.setSelection(0)
+        }
+    }
+
+    private fun taking(track: Track): List<Pair<String, () -> Unit>> {
+        val name = playlist ?: return emptyList()
+        return listOf("remove from playlist" to { keep { playlists.remove(name, track.path) } })
+    }
+
+    private fun choosePlaylist(what: List<Track>) {
+        fun add(name: String) = keep {
+            val added = playlists.add(name, what.map { it.path })
+            say(if (added == 0) "Already in $name" else "Added ${count(added)} to $name")
+        }
+        val names = playlists.names
+        if (names.isEmpty()) return askName("New playlist", "", ::add)
+        AlertDialog.Builder(this).setTitle("Add to playlist")
+            .setItems((listOf("+ new playlist") + names).toTypedArray()) { _, which ->
+                if (which == 0) askName("New playlist", "", ::add) else add(names[which - 1])
+            }.show()
+    }
+
+    private fun askName(title: String, old: String, then: (String) -> Unit) {
+        val field = EditText(this).apply {
+            setText(old)
+            hint = "name"
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(title).setView(field)
+            .setPositiveButton("ok") { _, _ -> field.text.trim().toString().takeIf { it.isNotEmpty() }?.let(then) }
+            .setNegativeButton("cancel", null).create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
+        field.requestFocus()
+    }
+
+    /** Changes the playlists, or says that it did not work. */
+    private fun keep(change: () -> Unit) {
+        try { change() } catch (e: IOException) { say("Could not save the playlist: ${e.message}") }
+        fill()
+    }
+
+    private fun say(words: String) = Toast.makeText(this, words, Toast.LENGTH_SHORT).show()
+
+    // --------------------------------------------------------------- queue
+
     private fun queue(): List<Row> {
         val player = player ?: return emptyList()
+        val known = tracks.associateBy { "${it.id}" }
         return List(player.mediaItemCount) { i ->
             val about = player.getMediaItemAt(i).mediaMetadata
             Row("${about.title}", "${about.artist}", i == player.currentMediaItemIndex,
-                listOf("remove from queue" to { player.removeMediaItem(i) })) {
+                listOf("remove from queue" to { player.removeMediaItem(i) }) +
+                    listOfNotNull(known[player.getMediaItemAt(i).mediaId]).map { "add to playlist" to { choosePlaylist(listOf(it)) } }) {
                 player.seekToDefaultPosition(i)
                 start(player)
             }
@@ -220,6 +307,7 @@ class MainActivity : Activity() {
     private fun adding(what: List<Track>) = listOf(
         "play next" to { add(what, (player?.currentMediaItemIndex ?: 0) + 1) },
         "add to queue" to { add(what, Int.MAX_VALUE) },
+        "add to playlist" to { choosePlaylist(what) },
     )
 
     private fun add(what: List<Track>, at: Int) {

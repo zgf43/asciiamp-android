@@ -1,5 +1,6 @@
 package io.github.zgf43.asciiamp
 
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -21,6 +22,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSessionService
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
@@ -38,6 +40,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAlertDialog
 
 /** A phone with a few made-up songs. */
 class Songs : ContentProvider() {
@@ -72,6 +75,7 @@ class PlayerTest {
     private val screen get() = controller.get().window.decorView
 
     @Before fun open() {
+        Trouble.reports.clear()
         Robolectric.buildContentProvider(Songs::class.java).create(ProviderInfo().apply { authority = "media" })
         shadowOf(app).grantPermissions(MUSIC_PERMISSION)
         val name = ComponentName(app, PlayerService::class.java)
@@ -276,5 +280,76 @@ class PlayerTest {
         assertEquals(2, player.currentMediaItemIndex)
         Trouble.reports.clear()
         broken.delete()
+    }
+
+    /** Press and hold a row, then choose. */
+    private fun hold(row: Int, choice: String) {
+        list().onItemLongClickListener!!.onItemLongClick(list(), null, row, 0)
+        choose(choice)
+    }
+
+    private fun choose(choice: String) {
+        shadowOf(Looper.getMainLooper()).idle()
+        val choices = ShadowAlertDialog.getLatestAlertDialog()!!.listView
+        choices.performItemClick(null, (0 until choices.count).first { choices.getItemAtPosition(it) == choice }, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun answer(name: String?) {
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()!!
+        if (name != null) all(dialog.window!!.decorView).filterIsInstance<EditText>().single().setText(name)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun makesChangesAndDeletesPlaylists() {
+        tap("lists")
+        assertTrue(shows("No playlists yet"))
+        tap("songs")
+        hold(3, "add to playlist")
+        answer(" Late night ")
+        hold(0, "add to playlist")
+        choose("Late night")
+        hold(0, "add to playlist") // twice is once
+        choose("Late night")
+        tap("albums")
+        hold(1, "add to playlist")
+        choose("+ new playlist")
+        answer("Album")
+        tap("lists")
+        assertEquals(listOf("Album", "Late night"), titles())
+        picture("lists")
+        tapRow(1)
+        assertEquals(listOf("Neon Backspace", "carrier Tone"), titles()) // in the order they were added
+        tapRow(1)
+        settle { player.mediaItemCount == 2 }
+        assertEquals("3", player.currentMediaItem!!.mediaId)
+        hold(0, "remove from playlist")
+        assertEquals(1, list().count)
+        back()
+        hold(1, "rename")
+        answer("album") // taken
+        assertEquals(listOf("Album", "Late night"), titles())
+        hold(1, "rename")
+        answer("Dawn")
+        hold(0, "delete playlist")
+        answer(null)
+        assertEquals(listOf("Dawn"), titles())
+        val saved = Playlists(File(app.filesDir, "playlists.json"))
+        assertEquals(listOf("Dawn"), saved.names)
+        assertEquals(listOf("/storage/emulated/0/Music/Dial-up/a.flac"), saved["Dawn"])
+    }
+
+    @Test fun neverLosesPlaylistsSilently() {
+        val file = File.createTempFile("lists", ".json").apply { writeText("{ half a fi") }
+        val lists = Playlists(file)
+        assertEquals(emptyList<String>(), lists.names)
+        assertEquals("{ half a fi", File(file.path + ".damaged").readText())
+        lists.add("Șatra \"1\"", listOf("/a/ă.mp3", "/b.mp3"))
+        assertEquals(listOf("/a/ă.mp3", "/b.mp3"), Playlists(file)["șatra \"1\""])
+
+        val nowhere = Playlists(File("/no/such/folder/on\u0000this/phone.json"))
+        assertThrows(IOException::class.java) { nowhere.add("x", listOf("/a.mp3")) }
+        assertEquals(emptyList<String>(), nowhere.names) // it does not pretend
     }
 }
