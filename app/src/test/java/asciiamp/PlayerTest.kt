@@ -35,6 +35,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.roundToLong
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -241,12 +242,17 @@ class PlayerTest {
         Heard.playing(true)
         Heard.at(9_001_000_000, 0) // one of two seconds is heard
         val heard = FloatArray(1000)
-        Heard.read(heard, Heard.seconds(500_000_000)) // half a second later
+        Heard.read(heard, Heard.place(Heard.seconds(500_000_000)).roundToLong() - 1000) // half a second later
         val end = 66150
         assertArrayEquals(song.copyOfRange(end - 1000, end), heard, 1e-3f)
         Heard.playing(false)
-        Heard.read(heard, Heard.seconds())
+        Heard.read(heard, Heard.written - 1000)
         assertTrue(heard.all { it == 0f })
+        Heard.playing(true)
+        Heard.cut(true) // after a jump the old sound is not heard any more
+        Heard.read(heard, Heard.written - 1000)
+        assertTrue(heard.all { it == 0f })
+        Heard.playing(false)
     }
 
     @Test fun thePlayerPageShowsTheScene() {
@@ -292,7 +298,7 @@ class PlayerTest {
         assertNotEquals(before, now, 0.0)
         val song = testSong()
         val heard = FloatArray(2000)
-        Heard.read(heard, now)
+        Heard.read(heard, Heard.place(now).toLong() - 2000)
         val end = ((now - 1_000_000) * 44100).toInt() // the player's own time starts there
         assertTrue("silent at $now", heard.any { abs(it) > 0.01f })
         assertTrue((-2..2).any { off -> heard.indices.all { abs(song[end - 2000 + it + off] - heard[it]) < 1e-3f } })

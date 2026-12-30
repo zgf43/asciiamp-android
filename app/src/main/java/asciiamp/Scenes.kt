@@ -74,11 +74,12 @@ class Sakura(width: Int, height: Int) : Scene(width, height) {
             chars[at] = shade(".:*o%&@", light)
             colors[at] = (if (light > 0.9f) HIGHLIGHT else 10 + (light * 1.1f).coerceAtMost(1f) * (STEPS - 10)).toInt().toByte()
         }
+        val gust = 0.6f + 1.4f * pulse // every beat is a breath of wind
         for (petal in petals) {
             val landed = petal.y >= ground[petal.x.toInt().coerceIn(0, width - 1)]
             if (!landed) {
-                petal.y += dt * pace * height * (0.10f + 0.03f * sin(petal.flutter))
-                petal.x -= dt * pace * width * (0.055f + 0.05f * sin(time * 1.3f + petal.flutter).pow(2))
+                petal.y += dt * pace * gust * height * (0.10f + 0.03f * sin(petal.flutter))
+                petal.x -= dt * pace * gust * width * (0.055f + 0.05f * sin(time * 1.3f + petal.flutter).pow(2))
                 petal.flutter += dt * pace * 3
             }
             val turn = (petal.flutter * 0.8f).toInt() % 3
@@ -115,7 +116,7 @@ class Lanterns(width: Int, height: Int) : Scene(width, height) {
             sky += Lantern(0.04f + 0.92f * (count * 0.618f) % 0.92f, 0f, intArrayOf(2, 0, 1, 0, 1)[count % 5], count * 7 % BANDS)
         }
         // Large ones are nearer, so they seem faster.
-        for (one in sky) one.up += dt * pace * (0.075f + 0.03f * one.kind)
+        for (one in sky) one.up += dt * pace * (0.6f + 1.4f * pulse) * (0.075f + 0.03f * one.kind)
         sky.removeAll { it.up > 1.35f }
         while (sky.size > 28) sky.removeAt(0)
 
@@ -275,7 +276,7 @@ class Vinyl(width: Int, height: Int) : Scene(width, height) {
     }
 }
 
-/** A donut in 3D. The bass spins it, and it bulges where the music is loud. */
+/** A donut in 3D. Every beat gives it a push, and it bulges where the music is loud. */
 class Donut(width: Int, height: Int) : Scene(width, height) {
     private var tilt = 0.9f
     private var roll = 0.4f
@@ -284,10 +285,10 @@ class Donut(width: Int, height: Int) : Scene(width, height) {
     override fun paint(dt: Float) {
         val bass = levels.average(0, 5)
         val loud = levels.average(0, BANDS)
-        tilt += dt * (0.6f * loud + 1.6f * bass * bass)
-        roll += dt * (0.5f * loud + 0.5f * bass)
+        tilt += dt * pace * (0.3f + 2.2f * pulse)
+        roll += dt * pace * (0.2f + 1.1f * pulse)
         near.fill(Float.MAX_VALUE)
-        val size = min(height / 2f, width / 4.5f) // in rows; a row is as high as two columns
+        val size = min(height / 2f, width / 4.5f) * (0.94f + 0.06f * pulse) // in rows; a row is as high as two columns
         val around = (16 * size).toInt().coerceIn(40, 240)
         val tube = (9 * size).toInt().coerceIn(24, 120)
         val a = cos(tilt); val b = sin(tilt); val c = cos(roll); val d = sin(roll)

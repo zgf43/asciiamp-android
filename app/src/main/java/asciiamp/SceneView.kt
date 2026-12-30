@@ -35,9 +35,11 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
         .apply { typeface = Typeface.MONOSPACE }
     private var rate = 0
     private var spectrum = Spectrum(44100, Scene.BANDS)
-    private var rhythm = Rhythm()
+    private var rhythm = newRhythm(44100)
     private val around = FloatArray(Spectrum.SIZE)
-    private var before = FloatArray(0)
+
+    /** How many milliseconds later the picture comes than the phone's own clocks say it should. */
+    var delay = 0
     private var scene: Scene? = null
     var kind = "lofi"
         set(value) {
@@ -49,7 +51,6 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
     private var cellWide = 0f
     private var cellHigh = 0f
     private var last = 0L
-    private var heard = 0.0
     private var stopAt = 0L
     private var running = false
 
@@ -84,25 +85,23 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
         if (now - last < FRAME - 4_000_000) return
         val dt = ((now - last) / 1e9f).coerceAtMost(0.1f)
         last = now
-        listen(dt)
+        listen(dt, now)
         invalidate()
     }
 
-    /** One step of the picture. */
-    fun listen(dt: Float) {
+    private fun newRhythm(rate: Int) = Rhythm(rate) { piece, start -> Heard.read(piece, start, ahead = true) }
+
+    /** One step of the picture, for the screen that is drawn from [now] on. */
+    fun listen(dt: Float, now: Long = System.nanoTime()) {
         if (rate != Heard.rate) {
             rate = Heard.rate
             spectrum = Spectrum(rate, Scene.BANDS)
-            rhythm = Rhythm().apply { lead = LEAD }
-            before = FloatArray(rate / 5)
+            rhythm = newRhythm(rate)
         }
-        val seconds = Heard.seconds()
-        val passed = seconds - heard // by the sound's own clock, so that beats do not drift
-        heard = seconds
-        Heard.read(around, seconds, around.size / 2)
-        Heard.read(before, seconds)
+        val seen = Heard.place(Heard.seconds(now) + LEAD - delay / 1000.0)
+        Heard.read(around, (seen + EASE * rate).toLong() - around.size / 2)
         spectrum.update(around, dt)
-        val beat = rhythm.update(before, rate, if (passed in 0.0..0.1) passed else dt.toDouble())
+        val beat = rhythm.update(seen, Heard.oldest, Heard.written)
         scene?.draw(spectrum.levels, beat, rhythm.phase, dt)
     }
 
@@ -128,7 +127,8 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
         const val ROWS = 26
         const val FRAME = 33_333_333L
         const val SETTLE = 5_000_000_000L
-        const val LEAD = 3 // steps of 10 ms until the picture is on the screen
+        const val LEAD = 0.042 // seconds: 25 ms until the picture is on the screen, and half of the time it stays there
+        const val EASE = 0.04 // what moves with the loudness eases in, so it has to start this much earlier
     }
 }
 
