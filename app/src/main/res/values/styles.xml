@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#0B0F0C</color>
+    <color name="main">#5AF78E</color>
+    <color name="touch">#335AF78E</color>
+
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:colorAccent">@color/main</item>
+        <item name="android:colorControlHighlight">@color/touch</item>
+        <item name="android:textColorHighlight">@color/touch</item>
+    </style>
+
+    <style name="Panel" parent="@android:style/Theme.Material.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="android:colorAccent">@color/main</item>
+        <item name="android:colorControlHighlight">@color/touch</item>
+        <item name="android:textColorHighlight">@color/touch</item>
+    </style>
+</resources>

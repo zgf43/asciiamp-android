@@ -9,12 +9,6 @@ import android.view.Choreographer
 import android.view.View
 import android.widget.SeekBar
 
-const val BACKGROUND = 0xFF0B0F0C.toInt()
-const val TEXT = 0xFFD5E5D9.toInt()
-const val DIM_TEXT = 0xFF7C8C80.toInt()
-const val MAIN = 0xFF5AF78E.toInt()
-const val ACCENT = 0xFFF3C969.toInt()
-
 /** Dim, then 16 steps from low over middle to high, then the highlight: the green theme. */
 private val PALETTE = IntArray(18) { i ->
     fun mix(a: Int, b: Int, part: Float) = Color.rgb(

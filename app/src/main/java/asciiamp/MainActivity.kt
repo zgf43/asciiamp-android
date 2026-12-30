@@ -1,7 +1,6 @@
 package io.github.zgf43.asciiamp
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -12,12 +11,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Parcelable
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
-import android.text.TextUtils
 import android.text.TextWatcher
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -31,9 +32,9 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.SectionIndexer
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.Toast
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -42,12 +43,16 @@ import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
-/** Tabs with lists above a small player, and a page with the scene. */
+/**
+ * Tabs with lists above a small player, and a page with the scene.
+ * Swiping sideways goes to the next tab, or back out of an album; up and down opens and closes the page.
+ */
 class MainActivity : Activity() {
     private class Row(
         val title: String, val detail: String, val playing: Boolean = false,
-        val options: List<Pair<String, () -> Unit>>, val open: () -> Unit,
+        val options: Options, val open: () -> Unit,
     )
 
     private val names = listOf("queue", "folders", "albums", "artists", "songs", "lists")
@@ -59,6 +64,9 @@ class MainActivity : Activity() {
     private var group: Group? = null
         set(value) { field = value; if (value == null) playlist = null }
     private var rows = emptyList<Row>()
+    private var sections = emptyList<Pair<String, Int>>() // letters, and the row where each begins
+    private var place: Parcelable? = null // where the list was before a group was opened
+    private var paged = false // whether the page with the scene is open
     internal var player: Player? = null
         private set
     private var connection: ListenableFuture<MediaController>? = null
@@ -68,7 +76,9 @@ class MainActivity : Activity() {
     private lateinit var tabs: List<Button>
     private lateinit var search: EditText
     private lateinit var searching: View
-    private lateinit var heading: TextView
+    private lateinit var heading: View
+    private lateinit var headline: TextView
+    private lateinit var note: TextView
     private lateinit var list: ListView
     private lateinit var empty: Button
     private lateinit var trouble: Button
@@ -84,20 +94,42 @@ class MainActivity : Activity() {
     private lateinit var shuffle: Button
     private lateinit var repeat: Button
 
-    private val adapter = object : BaseAdapter() {
+    private val adapter = object : BaseAdapter(), SectionIndexer {
+        override fun getSections(): Array<Any> = this@MainActivity.sections.map { it.first }.toTypedArray()
+        override fun getPositionForSection(section: Int) = this@MainActivity.sections.getOrNull(section)?.second ?: 0
+        override fun getSectionForPosition(at: Int) = this@MainActivity.sections.indexOfLast { it.second <= at }.coerceAtLeast(0)
         override fun getCount() = rows.size
         override fun getItem(at: Int) = rows[at]
         override fun getItemId(at: Int) = at.toLong()
         override fun getView(at: Int, old: View?, parent: ViewGroup): View {
-            val view = old as? LinearLayout ?: column(label(16f, TEXT), label(12f, DIM_TEXT)).apply { setPadding(dp(16), dp(9), dp(16), dp(9)) }
+            val view = old as? LinearLayout ?: rowView()
             val row = rows[at]
-            (view.getChildAt(0) as TextView).apply {
+            view.setBackgroundColor(if (row.playing) 0x1A5AF78E else 0)
+            view.getChildAt(1).apply {
+                visibility = if (row.options.isEmpty()) View.INVISIBLE else View.VISIBLE
+                contentDescription = "More for ${row.title}"
+                setOnClickListener { more(row) }
+            }
+            val words = view.getChildAt(0) as LinearLayout
+            (words.getChildAt(0) as TextView).apply {
                 text = if (row.playing) "> ${row.title}" else row.title
                 setTextColor(if (row.playing) ACCENT else TEXT)
             }
-            (view.getChildAt(1) as TextView).text = row.detail
+            (words.getChildAt(1) as TextView).text = row.detail
             return view
         }
+    }
+
+    private fun rowView() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS // or the row itself could not be tapped
+        addView(column(label(16f, TEXT), label(12f, DIM_TEXT)).apply { setPadding(dp(16), dp(10), 0, dp(10)) }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(button("...", null) {}.apply { setTextColor(DIM_TEXT); isFocusable = false }, LinearLayout.LayoutParams(dp(56), dp(56)))
+    }
+
+    private fun more(row: Row) {
+        hideKeyboard()
+        if (row.options.isNotEmpty()) panel(row.title, null, row.options)
     }
 
     private val changes = object : Player.Listener {
@@ -157,11 +189,48 @@ class MainActivity : Activity() {
     @Deprecated("The replacement needs Android 13")
     override fun onBackPressed() {
         when {
-            page.visibility == View.VISIBLE -> turn(false)
-            group != null -> { group = null; fill() }
+            paged -> turn(false)
+            group != null -> leave()
             tab != 0 && search.length() > 0 -> search.text.clear()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
+    }
+
+    // -------------------------------------------------------------- swipes
+
+    private val swipes by lazy {
+        GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(from: MotionEvent?, to: MotionEvent, across: Float, down: Float): Boolean {
+                if (from == null) return false
+                val x = to.x - from.x
+                val y = to.y - from.y
+                val far = dp(64)
+                val sideways = abs(x) > far && abs(x) > 2 * abs(y)
+                val upright = abs(y) > far && abs(y) > 2 * abs(x)
+                when {
+                    paged -> if (upright && y > 0 && inside(scene, from)) turn(false) else return false
+                    upright && y < 0 && inside(small, from) -> turn(true)
+                    !sideways || !inside(list.parent as View, from) -> return false
+                    group != null -> if (x > 0) leave() else return false
+                    else -> choose((tab + if (x < 0) 1 else -1).coerceIn(names.indices))
+                }
+                return true
+            }
+        }).apply { setIsLongpressEnabled(false) }
+    }
+
+    private fun inside(view: View, touch: MotionEvent): Boolean {
+        val at = IntArray(2).also(view::getLocationInWindow)
+        return view.isShown && touch.x.toInt() in at[0]..at[0] + view.width && touch.y.toInt() in at[1]..at[1] + view.height
+    }
+
+    override fun dispatchTouchEvent(touch: MotionEvent): Boolean {
+        if (!swipes.onTouchEvent(touch)) return super.dispatchTouchEvent(touch)
+        // The row below the finger must not take the swipe for a tap.
+        val end = MotionEvent.obtain(touch).apply { action = MotionEvent.ACTION_CANCEL }
+        super.dispatchTouchEvent(end)
+        end.recycle()
+        return true
     }
 
     // --------------------------------------------------------------- lists
@@ -169,9 +238,38 @@ class MainActivity : Activity() {
     private fun choose(which: Int) {
         tab = which
         group = null
-        tabs.forEachIndexed { i, button -> button.setTextColor(if (i == which) ACCENT else DIM_TEXT); button.isSelected = i == which }
+        tabs.forEachIndexed { i, button -> 
+            button.setTextColor(if (i == which) ACCENT else DIM_TEXT)
+            button.foreground = if (i == which) underline() else null
+            button.isSelected = i == which
+        }
+        fill()
+        // The queue opens where the music is.
+        list.setSelection(if (which == 0) ((player?.currentMediaItemIndex ?: 0) - 2).coerceAtLeast(0) else 0)
+    }
+
+    private fun enter(which: Group, name: String? = null) {
+        place = list.onSaveInstanceState()
+        group = which
+        playlist = name
         fill()
         list.setSelection(0)
+    }
+
+    /** Back to where the list was. */
+    private fun leave() {
+        group = null
+        fill()
+        place?.let(list::onRestoreInstanceState)
+        place = null
+    }
+
+    /** Shows an album or an artist from wherever the user is. */
+    private fun visit(which: Int, group: Group) {
+        search.text.clear()
+        choose(which)
+        enter(group)
+        if (paged) turn(false)
     }
 
     private fun fill() {
@@ -190,30 +288,32 @@ class MainActivity : Activity() {
             hollow == 0 -> songs(tracks, now)
             else -> songs(tracks, now) + Row(if (hollow == 1) "1 empty file left out" else "$hollow empty files left out", "0 bytes: there is no sound in them", options = emptyList()) {}
         }
+        val letters = if (group != null || tab == 0) emptyList() else rows.map { row ->
+            plain(row.title).firstOrNull()?.takeIf { it.isLetter() }?.uppercase() ?: "#"
+        }
+        sections = letters.withIndex().filter { (i, letter) -> i == 0 || letters[i - 1] != letter }.map { it.value to it.index }
         adapter.notifyDataSetChanged()
         searching.visibility = if (group == null && tab != 0) View.VISIBLE else View.GONE
         heading.visibility = if (group == null) View.GONE else View.VISIBLE
-        heading.text = "< ${group?.name}"
+        headline.text = "< ${group?.name}"
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         empty.text = when {
             !mayRead(this) -> "asciiamp needs to see your music.\n\n[ allow ]"
             tab == 0 -> "The queue is empty.\nTap a song to start."
             words.isNotEmpty() -> "Nothing found for \"$words\"."
-            tab == 5 && group == null -> "No playlists yet.\nPress and hold a song to start one."
+            tab == 5 && group == null -> "No playlists yet.\nTap ... beside a song to start one."
             group != null -> "This playlist is empty."
             else -> "No music found on this phone."
         }
     }
 
     private fun songs(from: List<Track>, now: String?) = from.mapIndexed { i, track ->
-        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, adding(listOf(track)) + taking(track)) { play(from, i) }
+        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, adding(listOf(track)) + taking(track) + visiting(track)) { play(from, i) }
     }
 
     private fun groups(from: List<Group>) = from.map {
         Row(it.name, it.detail, options = listOf("play" to { play(it.tracks, 0) }) + adding(it.tracks)) {
-            group = it
-            fill()
-            list.setSelection(0)
+            enter(it)
         }
     }
 
@@ -235,20 +335,17 @@ class MainActivity : Activity() {
                 else keep { playlists.rename(name, new) }
             } },
             "delete playlist" to {
-                AlertDialog.Builder(this).setTitle("Delete $name?").setMessage("The songs themselves stay on the phone.")
-                    .setPositiveButton("delete") { _, _ -> keep { playlists.delete(name) } }
-                    .setNegativeButton("cancel", null).show()
+                val about = label(13f, TEXT).apply { text = "The songs stay on the phone."; setPadding(dp(20), 0, dp(20), dp(8)) }
+                panel("Delete $name?", about, listOf("yes, delete it" to { keep { playlists.delete(name) } }, "cancel" to {}))
                 Unit
             },
         )
         return Row(name, about.detail, options = options) {
-            playlist = name
-            fill()
-            list.setSelection(0)
+            enter(about, name)
         }
     }
 
-    private fun taking(track: Track): List<Pair<String, () -> Unit>> {
+    private fun taking(track: Track): Options {
         val name = playlist ?: return emptyList()
         return listOf("remove from playlist" to { keep { playlists.remove(name, track.path) } })
     }
@@ -260,24 +357,26 @@ class MainActivity : Activity() {
         }
         val names = playlists.names
         if (names.isEmpty()) return askName("New playlist", "", ::add)
-        AlertDialog.Builder(this).setTitle("Add to playlist")
-            .setItems((listOf("+ new playlist") + names).toTypedArray()) { _, which ->
-                if (which == 0) askName("New playlist", "", ::add) else add(names[which - 1])
-            }.show()
+        panel("Add to playlist", null, listOf("+ new playlist" to { askName("New playlist", "", ::add) }) + names.map { it to { add(it) } })
     }
 
     private fun askName(title: String, old: String, then: (String) -> Unit) {
         val field = EditText(this).apply {
             setText(old)
             hint = "name"
+            typeface = Typeface.MONOSPACE
+            setTextColor(TEXT)
+            setHintTextColor(DIM_TEXT)
+            background = framed(BACKGROUND, BORDER)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
-        val dialog = AlertDialog.Builder(this).setTitle(title).setView(field)
-            .setPositiveButton("ok") { _, _ -> field.text.trim().toString().takeIf { it.isNotEmpty() }?.let(then) }
-            .setNegativeButton("cancel", null).create()
+        val done = { field.text.trim().toString().takeIf { it.isNotEmpty() }?.let(then); Unit }
+        val box = FrameLayout(this).apply { setPadding(dp(20), dp(4), dp(20), dp(8)); addView(field) }
+        val dialog = panel(title, box, listOf("ok" to done, "cancel" to {}), typing = true)
+        field.setOnEditorActionListener { _, _, _ -> dialog.dismiss(); done(); true }
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        dialog.show()
         field.requestFocus()
     }
 
@@ -287,7 +386,13 @@ class MainActivity : Activity() {
         fill()
     }
 
-    private fun say(words: String) = Toast.makeText(this, words, Toast.LENGTH_SHORT).show()
+    private fun say(words: String) {
+        note.text = words
+        note.animate().cancel()
+        note.alpha = 1f
+        note.visibility = View.VISIBLE
+        note.animate().alpha(0f).setStartDelay(2500).setDuration(300).withEndAction { note.visibility = View.GONE }
+    }
 
     // --------------------------------------------------------------- queue
 
@@ -298,16 +403,21 @@ class MainActivity : Activity() {
             val about = player.getMediaItemAt(i).mediaMetadata
             Row("${about.title}", "${about.artist}", i == player.currentMediaItemIndex,
                 listOf("remove from queue" to { player.removeMediaItem(i) }) +
-                    listOfNotNull(known[player.getMediaItemAt(i).mediaId]).map { "add to playlist" to { choosePlaylist(listOf(it)) } }) {
+                    listOfNotNull(known[player.getMediaItemAt(i).mediaId]).flatMap { listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it) }) {
                 player.seekToDefaultPosition(i)
                 start(player)
             }
         }
     }
 
-    private fun adding(what: List<Track>) = listOf(
-        "play next" to { add(what, (player?.currentMediaItemIndex ?: 0) + 1) },
-        "add to queue" to { add(what, Int.MAX_VALUE) },
+    private fun visiting(track: Track): Options = listOf(
+        "go to album" to { albums(tracks).find { track in it.tracks }?.let { visit(2, it) }; Unit },
+        "go to artist" to { artists(tracks).find { track in it.tracks }?.let { visit(3, it) }; Unit },
+    )
+
+    private fun adding(what: List<Track>): Options = listOf(
+        "play next" to { add(what, (player?.currentMediaItemIndex ?: 0) + 1); say("Playing next: ${count(what.size)}") },
+        "add to queue" to { add(what, Int.MAX_VALUE); say("Added ${count(what.size)} to the queue") },
         "add to playlist" to { choosePlaylist(what) },
     )
 
@@ -332,8 +442,15 @@ class MainActivity : Activity() {
     // -------------------------------------------------------------- player
 
     private fun turn(toPlayer: Boolean) {
-        page.visibility = if (toPlayer) View.VISIBLE else View.GONE
-        lists.visibility = if (toPlayer) View.GONE else View.VISIBLE
+        if (toPlayer == paged) return
+        paged = toPlayer
+        page.visibility = View.VISIBLE
+        lists.visibility = View.VISIBLE
+        val far = lists.height.toFloat()
+        if (toPlayer) page.translationY = far
+        page.animate().translationY(if (toPlayer) 0f else far).setDuration(220).withEndAction {
+            (if (toPlayer) lists else page).visibility = View.GONE
+        }
         show()
     }
 
@@ -365,9 +482,9 @@ class MainActivity : Activity() {
         repeat.text = if (mode == Player.REPEAT_MODE_ONE) "rep1" else "rep"
         repeat.contentDescription = arrayOf("Repeat is off", "Repeats this song", "Repeats the queue")[mode]
 
-        val watching = playing && page.visibility == View.VISIBLE
+        val watching = playing && paged
         scene.playing = watching
-        if (page.visibility != View.VISIBLE) scene.sleep()
+        if (!paged) scene.sleep()
         val awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         if (watching) window.addFlags(awake) else window.clearFlags(awake)
         clock.removeCallbacksAndMessages(null)
@@ -387,9 +504,19 @@ class MainActivity : Activity() {
 
     private fun build(): View {
         tabs = names.mapIndexed { i, name -> button(name, name) { choose(i) }.apply { textSize = 13f } }
-        heading = label(16f, MAIN).apply {
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            setOnClickListener { group = null; fill() }
+        headline = label(16f, MAIN).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, 0, 0)
+            background = touchable(null)
+            setOnClickListener { leave() }
+        }
+        heading = LinearLayout(this).apply {
+            setBackgroundColor(RAISED)
+            addView(headline, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(button("|>", "Play all") { group?.let { if (it.tracks.isNotEmpty()) play(it.tracks, 0) } }, LinearLayout.LayoutParams(dp(56), dp(48)))
+            addView(button("mix", "Shuffle all") {
+                group?.tracks?.takeIf { it.isNotEmpty() }?.let { player?.shuffleModeEnabled = true; play(it, it.indices.random()) }
+            }, LinearLayout.LayoutParams(dp(64), dp(48)))
         }
         search = EditText(this).apply {
             hint = "search"
@@ -416,7 +543,7 @@ class MainActivity : Activity() {
             }
         })
         searching = LinearLayout(this).apply {
-            setBackgroundColor(0xFF141B16.toInt())
+            setBackgroundColor(RAISED)
             addView(search, LinearLayout.LayoutParams(0, dp(48), 1f))
             addView(clear, LinearLayout.LayoutParams(dp(56), dp(48)))
         }
@@ -432,9 +559,7 @@ class MainActivity : Activity() {
                 }
             })
             setOnItemLongClickListener { _, _, at, _ ->
-                val row = rows[at]
-                if (row.options.isNotEmpty()) AlertDialog.Builder(this@MainActivity).setTitle(row.title)
-                    .setItems(row.options.map { it.first }.toTypedArray()) { _, which -> row.options[which].second() }.show()
+                more(rows[at])
                 true
             }
         }
@@ -444,27 +569,28 @@ class MainActivity : Activity() {
         details = listOf(label(12f, TEXT), label(14f, TEXT).apply { gravity = Gravity.CENTER })
         starts = List(2) { button("|>", "Play") { player?.let { if (it.isPlaying) it.pause() else start(it) } } }
         small = LinearLayout(this).apply {
-            setBackgroundColor(0xFF141B16.toInt())
+            background = framed(RAISED, BORDER)
             gravity = Gravity.CENTER_VERTICAL
             addView(column(titles[0], details[0]).apply {
                 setPadding(dp(16), dp(10), 0, dp(10))
                 contentDescription = "Open the player"
+                background = touchable(null)
                 setOnClickListener { hideKeyboard(); turn(true) }
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(starts[0], LinearLayout.LayoutParams(dp(72), dp(56)))
+            addView(starts[0], LinearLayout.LayoutParams(dp(56), dp(56)))
+            addView(button(">|", "Next") { player?.seekToNext() }, LinearLayout.LayoutParams(dp(56), dp(56)))
         }
         lists = column(bar(tabs, 48), searching, heading).apply {
             addView(FrameLayout(this@MainActivity).apply { addView(list); addView(empty) }, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(trouble, LinearLayout.LayoutParams(-1, dp(48)))
-            addView(small)
+            addView(small, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(6), dp(4), dp(6), dp(6)) })
         }
 
         scene = SceneView(this).apply {
             setOnClickListener { SCENES.keys.toList().let { all -> show(all[(all.indexOf(kind) + 1) % all.size]) } }
         }
         picture = button("", null) {
-            val all = SCENES.keys.toTypedArray()
-            AlertDialog.Builder(this).setTitle("Visualizer").setItems(all) { _, which -> show(all[which]) }.show()
+            panel("Visualizer", null, SCENES.keys.map { (if (it == scene.kind) "> $it" else it) to { show(it) } })
         }.apply { textSize = 13f; setTextColor(DIM_TEXT) }
         show(getPreferences(MODE_PRIVATE).getString("scene", null)?.takeIf { it in SCENES } ?: "lofi")
         line = SeekLine(this).apply {
@@ -487,21 +613,38 @@ class MainActivity : Activity() {
         val keys = listOf(shuffle, button("|<", "Previous") { player?.seekToPrevious() }, starts[1],
             button(">|", "Next") { player?.seekToNext() }, repeat)
         for (key in keys.subList(1, 4)) key.textSize = 22f
+        starts[1].background = touchable(framed(RAISED, MAIN))
         page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            addView(picture, LinearLayout.LayoutParams(-1, dp(48)))
+            setBackgroundColor(BACKGROUND)
+            isClickable = true // so that nothing below it can be touched
+            addView(LinearLayout(this@MainActivity).apply {
+                addView(button("v", "Close the player") { turn(false) }, LinearLayout.LayoutParams(dp(56), dp(48)))
+                addView(picture, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(button("...", "More for this song") {
+                    val id = player?.currentMediaItem?.mediaId
+                    tracks.find { "${it.id}" == id }?.let { panel(it.title, null, listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it)) }
+                }, LinearLayout.LayoutParams(dp(56), dp(48)))
+            })
             addView(scene, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(titles[1])
             addView(details[1])
             addView(line, LinearLayout.LayoutParams(-1, dp(48)))
-            addView(bar(keys, 64))
+            addView(bar(keys, 60), LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(4), 0, dp(4), dp(10)) })
+        }
+        note = label(13f, TEXT).apply {
+            background = framed(RAISED, MAIN)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            visibility = View.GONE
         }
 
         return FrameLayout(this).apply {
             setBackgroundColor(BACKGROUND)
             addView(lists)
             addView(page)
+            addView(note, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(16), 0, dp(16), dp(88)) })
             isFocusableInTouchMode = true // or the search would have the cursor from the start
             // Keep clear of the status bar, the camera, the navigation bar and the keyboard.
             setOnApplyWindowInsetsListener { view, insets ->
@@ -529,44 +672,10 @@ class MainActivity : Activity() {
 
     private fun explain() {
         val text = Trouble.text()
-        AlertDialog.Builder(this).setTitle("Why songs did not play").setMessage(text)
-            .setPositiveButton("copy") { _, _ ->
-                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("asciiamp", text))
-            }
-            .setNegativeButton("clear") { _, _ -> Trouble.reports.clear(); show() }
-            .show()
+        val body = label(12f, TEXT).apply { isSingleLine = false; this.text = text; setPadding(dp(20), 0, dp(20), dp(8)) }
+        panel("Why songs did not play", body, listOf(
+            "copy" to { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("asciiamp", text)) },
+            "clear" to { Trouble.reports.clear(); show() },
+        ))
     }
-
-    private fun label(size: Float, color: Int) = TextView(this).apply {
-        textSize = size
-        typeface = Typeface.MONOSPACE
-        isSingleLine = true
-        ellipsize = TextUtils.TruncateAt.END
-        setTextColor(color)
-    }
-
-    private fun button(words: String, spoken: String?, act: () -> Unit) = Button(this).apply {
-        text = words
-        textSize = 16f
-        contentDescription = spoken
-        typeface = Typeface.MONOSPACE
-        isAllCaps = false
-        minWidth = 0
-        minimumWidth = 0
-        setPadding(0, 0, 0, 0)
-        setTextColor(MAIN)
-        setBackgroundColor(0)
-        setOnClickListener { act() }
-    }
-
-    private fun column(vararg views: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        for (view in views) addView(view)
-    }
-
-    private fun bar(views: List<View>, high: Int) = LinearLayout(this).apply {
-        for (view in views) addView(view, LinearLayout.LayoutParams(0, dp(high), 1f))
-    }
-
-    private fun dp(size: Int) = (size * resources.displayMetrics.density).toInt()
 }

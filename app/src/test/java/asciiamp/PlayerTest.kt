@@ -1,6 +1,5 @@
 package io.github.zgf43.asciiamp
 
-import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -12,10 +11,14 @@ import android.graphics.Canvas
 import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.HeaderViewListAdapter
 import android.widget.ListView
+import android.widget.SectionIndexer
 import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -40,7 +43,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowDialog
 
 /** A phone with a few made-up songs. */
 class Songs : ContentProvider() {
@@ -116,11 +119,11 @@ class PlayerTest {
     private fun shows(words: String) = all().any { it.isShown && (it as? TextView)?.text?.contains(words) == true }
 
     private fun titles(): List<String> = List(list().count) {
-        ((list().adapter.getView(it, null, list()) as ViewGroup).getChildAt(0) as TextView).text.toString()
+        (((list().adapter.getView(it, null, list()) as ViewGroup).getChildAt(0) as ViewGroup).getChildAt(0) as TextView).text.toString()
     }
 
-    private fun picture(name: String) {
-        shadowOf(Looper.getMainLooper()).idle()
+    private fun picture(name: String, screen: View = this.screen) {
+        repeat(50) { pass() }
         val image = Bitmap.createBitmap(screen.width, screen.height, Bitmap.Config.ARGB_8888)
         screen.draw(Canvas(image))
         File("build/screens").mkdirs()
@@ -255,26 +258,30 @@ class PlayerTest {
 
     @Test fun playsARealFileAndSkipsABrokenOne() {
         val broken = File.createTempFile("broken", ".mp3").apply { writeText("this is no music") }
-        val good = File("src/test/resources/song.wav")
+        // The simulated speaker takes a whole song at once, so it is a short one: only the last seconds are kept.
+        val good = File.createTempFile("good", ".wav").apply {
+            val bytes = File("src/test/resources/song.wav").readBytes().copyOf(44 + 5 * 88200)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(4, bytes.size - 8).putInt(40, bytes.size - 44)
+            writeBytes(bytes)
+        }
         val before = Heard.seconds()
         player.setMediaItems(listOf(broken, good).map { MediaItem.fromUri(Uri.fromFile(it)) })
         player.prepare()
         player.play()
-        settle { player.currentMediaItemIndex == 1 && player.isPlaying }
-        assertNotEquals(before, Heard.seconds(), 0.0)
+        var now = 0.0
+        settle { now = Heard.seconds(); player.currentMediaItemIndex == 1 && player.isPlaying && now - 1_000_000 in 1.0..4.5 }
+        assertNotEquals(before, now, 0.0)
+        val song = testSong()
+        val heard = FloatArray(2000)
+        Heard.read(heard, now)
+        val end = ((now - 1_000_000) * 44100).toInt() // the player's own time starts there
+        assertTrue("silent at $now", heard.any { abs(it) > 0.01f })
+        assertTrue((-2..2).any { off -> heard.indices.all { abs(song[end - 2000 + it + off] - heard[it]) < 1e-3f } })
         assertTrue(Trouble.text(), "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED" in Trouble.text())
         settle { shows("why?") }
         picture("trouble")
         Trouble.reports.clear()
-        val song = testSong()
-        val heard = FloatArray(2000)
-        // The simulated speaker takes the whole song at once, and only the last seconds of it are kept.
-        settle { player.currentPosition > 26_000 }
-        val now = Heard.seconds()
-        Heard.read(heard, now)
-        val end = ((now - 1_000_000) * 44100).toInt() // the player's own time starts there
-        assertTrue("silent at $now, ${player.currentPosition} ms", heard.any { abs(it) > 0.01f })
-        assertTrue((-2..2).any { off -> heard.indices.all { abs(song[end - 2000 + it + off] - heard[it]) < 1e-3f } })
+        good.delete()
         broken.delete()
     }
 
@@ -296,18 +303,87 @@ class PlayerTest {
         choose(choice)
     }
 
+    private fun panel() = all(ShadowDialog.getLatestDialog()!!.window!!.decorView)
+
     private fun choose(choice: String) {
         shadowOf(Looper.getMainLooper()).idle()
-        val choices = ShadowAlertDialog.getLatestAlertDialog()!!.listView
-        choices.performItemClick(null, (0 until choices.count).first { choices.getItemAtPosition(it) == choice }, 0)
+        panel().first { it is TextView && it.text.toString() == choice }.performClick()
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    private fun answer(name: String?) {
-        val dialog = ShadowAlertDialog.getLatestAlertDialog()!!
-        if (name != null) all(dialog.window!!.decorView).filterIsInstance<EditText>().single().setText(name)
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-        shadowOf(Looper.getMainLooper()).idle()
+    private fun answer(name: String) {
+        panel().filterIsInstance<EditText>().single().setText(name)
+        choose("ok")
+    }
+
+    /** Moves a finger over the screen, starting in the middle of [from]. */
+    private fun swipe(from: View, across: Int, down: Int) {
+        val at = IntArray(2).also(from::getLocationInWindow)
+        val x = at[0] + from.width / 2f
+        val y = at[1] + from.height / 2f
+        val start = SystemClock.uptimeMillis()
+        for (i in 0..5) {
+            val action = if (i == 0) MotionEvent.ACTION_DOWN else if (i == 5) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE
+            val touch = MotionEvent.obtain(start, start + i * 10, action, x + across * i / 5f, y + down * i / 5f, 0)
+            controller.get().dispatchTouchEvent(touch)
+            touch.recycle()
+        }
+        repeat(50) { pass() }
+    }
+
+    @Test fun swipesGoFromTabToTabAndOpenThePlayer() {
+        swipe(list(), 500, 0) // from songs back to artists
+        assertEquals(listOf("The Carriage Returns", "Tilde Pool", "Unknown artist"), titles())
+        assertEquals(0, player.mediaItemCount) // and that was not a tap
+        tapRow(1)
+        swipe(list(), 500, 0) // out of the artist
+        assertEquals(3, list().count)
+        swipe(list(), -500, 0)
+        swipe(list(), -500, 0)
+        assertTrue(shows("No playlists yet"))
+        swipe(list().parent as View, -500, 0) // there is nothing after the last
+        assertTrue(shows("No playlists yet"))
+        tap("songs")
+        swipe(list(), 0, -500) // that is only scrolling
+        assertEquals(5, list().count)
+        tapRow(0)
+        settle { shows("carrier Tone") && all().any { it.isShown && it.contentDescription == "Open the player" } }
+        swipe(all().first { it.contentDescription == "Open the player" }, 0, -500)
+        val scene = all().filterIsInstance<SceneView>().single()
+        assertTrue(scene.isShown && !list().isShown)
+        swipe(scene, 0, 500)
+        assertTrue(!scene.isShown && list().isShown)
+    }
+
+    @Test fun findsTheWayToTheAlbumAndBack() {
+        tap("More for Neon Backspace")
+        picture("menu", ShadowDialog.getLatestDialog()!!.window!!.decorView)
+        choose("go to album")
+        assertEquals(listOf("Escape Sequence", "Neon Backspace"), titles())
+        assertTrue(shows("< Night Shift"))
+        picture("album")
+        tap("Play all")
+        // These songs hold no music, so the player gives up on both and stays at the second.
+        settle { player.mediaItemCount == 2 && Trouble.reports.size == 2 }
+        assertEquals(listOf("2", "1"), List(2) { player.getMediaItemAt(it).mediaId })
+        repeat(20) { pass() }
+        tap("Open the player")
+        tap("More for this song")
+        choose("go to artist")
+        repeat(50) { pass() }
+        assertTrue(shows("< The Carriage Returns") && list().isShown)
+        back()
+        assertEquals(3, list().count)
+    }
+
+    @Test fun lettersLeadThroughLongLists() {
+        val index = list().adapter as? SectionIndexer ?: (list().adapter as HeaderViewListAdapter).wrappedAdapter as SectionIndexer
+        assertEquals(listOf("C", "E", "F", "N", "#"), index.sections.toList())
+        assertEquals(2, index.getPositionForSection(2))
+        assertEquals(1, index.getSectionForPosition(1))
+        tap("queue")
+        assertEquals(0, index.sections.size)
+        assertEquals(0, index.getSectionForPosition(0))
     }
 
     @Test fun makesChangesAndDeletesPlaylists() {
@@ -341,7 +417,7 @@ class PlayerTest {
         hold(1, "rename")
         answer("Dawn")
         hold(0, "delete playlist")
-        answer(null)
+        choose("yes, delete it")
         assertEquals(listOf("Dawn"), titles())
         val saved = Playlists(File(app.filesDir, "playlists.json"))
         assertEquals(listOf("Dawn"), saved.names)

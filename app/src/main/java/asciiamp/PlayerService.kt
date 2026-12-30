@@ -4,7 +4,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
-import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -63,8 +62,6 @@ fun buildPlayer(context: Context): ExoPlayer {
         private var broken = 0
 
         override fun onPlayerError(error: PlaybackException) {
-            val name = player.currentMediaItem?.mediaMetadata?.title ?: "this song"
-            Toast.makeText(context, "Can't play $name", Toast.LENGTH_SHORT).show()
             Trouble.add(context, player.currentMediaItem, error)
             // After three in a row the trouble is not the song.
             if (++broken < 3 && player.hasNextMediaItem()) {

@@ -1,0 +1,105 @@
+package io.github.zgf43.asciiamp
+
+import android.app.Dialog
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+const val BACKGROUND = 0xFF0B0F0C.toInt()
+const val RAISED = 0xFF141B16.toInt()
+const val BORDER = 0xFF2F4637.toInt()
+const val TEXT = 0xFFD5E5D9.toInt()
+const val DIM_TEXT = 0xFF7C8C80.toInt()
+const val MAIN = 0xFF5AF78E.toInt()
+const val ACCENT = 0xFFF3C969.toInt()
+
+typealias Options = List<Pair<String, () -> Unit>>
+
+fun Context.dp(size: Int) = (size * resources.displayMetrics.density).toInt()
+
+fun Context.label(size: Float, color: Int) = TextView(this).apply {
+    textSize = size
+    typeface = Typeface.MONOSPACE
+    isSingleLine = true
+    ellipsize = TextUtils.TruncateAt.END
+    setTextColor(color)
+}
+
+fun Context.button(words: String, spoken: String?, act: () -> Unit) = Button(this, null, 0, 0).apply {
+    text = words
+    textSize = 16f
+    contentDescription = spoken
+    typeface = Typeface.MONOSPACE
+    gravity = Gravity.CENTER
+    isClickable = true
+    isFocusable = true
+    setTextColor(MAIN)
+    background = touchable(null)
+    setOnClickListener { act() }
+}
+
+fun Context.column(vararg views: View) = LinearLayout(this).apply {
+    orientation = LinearLayout.VERTICAL
+    for (view in views) addView(view)
+}
+
+fun Context.bar(views: List<View>, high: Int) = LinearLayout(this).apply {
+    for (view in views) addView(view, LinearLayout.LayoutParams(0, dp(high), 1f))
+}
+
+/** [under], with a green glow where it is touched. */
+fun touchable(under: Drawable?): Drawable = RippleDrawable(ColorStateList.valueOf(0x335AF78E), under, ColorDrawable(-1))
+
+fun Context.framed(fill: Int, line: Int) = GradientDrawable().apply {
+    setColor(fill)
+    setStroke(dp(1), line)
+    cornerRadius = dp(6).toFloat()
+}
+
+/** A line below whatever is selected. */
+fun Context.underline() = LayerDrawable(arrayOf(ColorDrawable(ACCENT))).apply {
+    setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+    setLayerHeight(0, dp(2))
+    setLayerInset(0, dp(8), 0, dp(8), 0)
+}
+
+/** A framed panel at the bottom, near the thumb; in the middle if there is something to type. */
+fun Context.panel(title: String, body: View?, options: Options, typing: Boolean = false): Dialog {
+    val dialog = Dialog(this, R.style.Panel)
+    val all = column(label(15f, ACCENT).apply { text = title; setPadding(dp(20), dp(16), dp(20), dp(10)) })
+    if (body != null) all.addView(body)
+    for ((words, act) in options) {
+        all.addView(button(words, null) { dialog.dismiss(); act() }.apply {
+            gravity = Gravity.CENTER_VERTICAL
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(TEXT)
+            setPadding(dp(20), 0, dp(20), 0)
+        }, LinearLayout.LayoutParams(-1, dp(52)))
+    }
+    dialog.setContentView(ScrollView(this).apply {
+        background = framed(RAISED, MAIN)
+        setPadding(dp(1), dp(1), dp(1), dp(8))
+        clipToOutline = true
+        addView(all)
+    })
+    dialog.window!!.apply {
+        setGravity(if (typing) Gravity.CENTER else Gravity.BOTTOM)
+        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+    dialog.show()
+    return dialog
+}
