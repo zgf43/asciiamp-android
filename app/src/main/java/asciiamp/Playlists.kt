@@ -37,7 +37,7 @@ class Playlists(private val file: File) {
         return new.size
     }
 
-    fun remove(name: String, path: String) = change { lists[name] = this[name] - path }
+    fun remove(name: String, paths: List<String>) = change { lists[name] = this[name] - paths.toSet() }
 
     fun delete(name: String) = change { lists.remove(name) }
 

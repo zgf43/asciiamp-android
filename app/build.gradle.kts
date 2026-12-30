@@ -8,8 +8,8 @@ android {
         applicationId = "io.github.zgf43.asciiamp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.6-test"
+        versionCode = 9
+        versionName = "0.7-test"
     }
     buildFeatures { buildConfig = true }
     testOptions { unitTests.isIncludeAndroidResources = true }

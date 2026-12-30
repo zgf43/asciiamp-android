@@ -52,7 +52,7 @@ import kotlin.math.abs
 class MainActivity : Activity() {
     private class Row(
         val title: String, val detail: String, val playing: Boolean = false,
-        val options: Options, val open: () -> Unit,
+        val options: Options, val track: Track? = null, val open: () -> Unit,
     )
 
     private val names = listOf("queue", "folders", "albums", "artists", "songs", "lists")
@@ -66,6 +66,7 @@ class MainActivity : Activity() {
     private var rows = emptyList<Row>()
     private var sections = emptyList<Pair<String, Int>>() // letters, and the row where each begins
     private var place: Parcelable? = null // where the list was before a group was opened
+    private val picked = linkedSetOf<Track>() // while there are any, a tap on a song picks it
     private var paged = false // whether the page with the scene is open
     internal var player: Player? = null
         private set
@@ -82,6 +83,8 @@ class MainActivity : Activity() {
     private lateinit var list: ListView
     private lateinit var empty: Button
     private lateinit var trouble: Button
+    private lateinit var picking: View
+    private lateinit var amount: TextView
     private lateinit var lists: View
     private lateinit var page: View
     private lateinit var small: View
@@ -104,15 +107,19 @@ class MainActivity : Activity() {
         override fun getView(at: Int, old: View?, parent: ViewGroup): View {
             val view = old as? LinearLayout ?: rowView()
             val row = rows[at]
-            view.setBackgroundColor(if (row.playing) 0x1A5AF78E else 0)
+            val chosen = row.track in picked
+            val choosing = picked.isNotEmpty() && row.track != null
+            view.setBackgroundColor(if (chosen) 0x26F3C969 else if (row.playing) 0x1A5AF78E else 0)
+            view.isActivated = chosen
             view.getChildAt(1).apply {
-                visibility = if (row.options.isEmpty()) View.INVISIBLE else View.VISIBLE
+                visibility = if (row.options.isEmpty() || choosing) View.INVISIBLE else View.VISIBLE
                 contentDescription = "More for ${row.title}"
                 setOnClickListener { more(row) }
             }
             val words = view.getChildAt(0) as LinearLayout
             (words.getChildAt(0) as TextView).apply {
-                text = if (row.playing) "> ${row.title}" else row.title
+                text = (if (chosen) "[x] " else if (choosing) "[ ] " else "") + (if (row.playing) "> " else "") + row.title
+                contentDescription = if (choosing) "${row.title}, ${if (chosen) "selected" else "not selected"}" else null
                 setTextColor(if (row.playing) ACCENT else TEXT)
             }
             (words.getChildAt(1) as TextView).text = row.detail
@@ -190,6 +197,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             paged -> turn(false)
+            picked.isNotEmpty() -> unpick()
             group != null -> leave()
             tab != 0 && search.length() > 0 -> search.text.clear()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
@@ -307,8 +315,38 @@ class MainActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------- picking
+
+    private fun pick(track: Track) {
+        if (!picked.remove(track)) picked += track
+        showPicked()
+    }
+
+    /** All songs in sight, or none of them if they are picked already. */
+    private fun pickAll() {
+        val here = rows.mapNotNull { it.track }
+        if (!picked.addAll(here)) picked -= here.toSet()
+        showPicked()
+    }
+
+    private fun unpick() { picked.clear(); showPicked() }
+
+    private fun showPicked() {
+        picking.visibility = if (picked.isEmpty()) View.GONE else View.VISIBLE
+        amount.text = "${picked.size} selected"
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun morePicked() {
+        val what = picked.toList()
+        val name = playlist
+        val taking: Options = if (name == null) emptyList()
+        else listOf("remove from playlist" to { if (keep { playlists.remove(name, what.map { it.path }) }) unpick() })
+        panel(count(what.size), null, adding(what).take(2).map { (words, act) -> words to { act(); unpick() } } + taking)
+    }
+
     private fun songs(from: List<Track>, now: String?) = from.mapIndexed { i, track ->
-        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, adding(listOf(track)) + taking(track) + visiting(track)) { play(from, i) }
+        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, adding(listOf(track)) + taking(track) + visiting(track) + picking(track), track) { play(from, i) }
     }
 
     private fun groups(from: List<Group>) = from.map {
@@ -333,10 +371,11 @@ class MainActivity : Activity() {
             "rename" to { askName("Rename $name", name) { new ->
                 if (new != name && !new.equals(name, true) && new in playlists) say("There already is a playlist called $new")
                 else keep { playlists.rename(name, new) }
+                Unit
             } },
             "delete playlist" to {
                 val about = label(13f, TEXT).apply { text = "The songs stay on the phone."; setPadding(dp(20), 0, dp(20), dp(8)) }
-                panel("Delete $name?", about, listOf("yes, delete it" to { keep { playlists.delete(name) } }, "cancel" to {}))
+                panel("Delete $name?", about, listOf("yes, delete it" to { keep { playlists.delete(name) }; Unit }, "cancel" to {}))
                 Unit
             },
         )
@@ -347,13 +386,15 @@ class MainActivity : Activity() {
 
     private fun taking(track: Track): Options {
         val name = playlist ?: return emptyList()
-        return listOf("remove from playlist" to { keep { playlists.remove(name, track.path) } })
+        return listOf("remove from playlist" to { keep { playlists.remove(name, listOf(track.path)) }; Unit })
     }
 
-    private fun choosePlaylist(what: List<Track>) {
-        fun add(name: String) = keep {
-            val added = playlists.add(name, what.map { it.path })
+    private fun choosePlaylist(what: List<Track>, done: () -> Unit = {}) {
+        fun add(name: String) {
+            var added = 0
+            if (!keep { added = playlists.add(name, what.map { it.path }) }) return
             say(if (added == 0) "Already in $name" else "Added ${count(added)} to $name")
+            done()
         }
         val names = playlists.names
         if (names.isEmpty()) return askName("New playlist", "", ::add)
@@ -381,9 +422,11 @@ class MainActivity : Activity() {
     }
 
     /** Changes the playlists, or says that it did not work. */
-    private fun keep(change: () -> Unit) {
-        try { change() } catch (e: IOException) { say("Could not save the playlist: ${e.message}") }
+    private fun keep(change: () -> Unit): Boolean {
+        val failed = runCatching(change).exceptionOrNull()
+        if (failed is IOException) say("Could not save the playlist: ${failed.message}") else failed?.let { throw it }
         fill()
+        return failed == null
     }
 
     private fun say(words: String) {
@@ -401,14 +444,17 @@ class MainActivity : Activity() {
         val known = tracks.associateBy { "${it.id}" }
         return List(player.mediaItemCount) { i ->
             val about = player.getMediaItemAt(i).mediaMetadata
+            val track = known[player.getMediaItemAt(i).mediaId]
             Row("${about.title}", "${about.artist}", i == player.currentMediaItemIndex,
                 listOf("remove from queue" to { player.removeMediaItem(i) }) +
-                    listOfNotNull(known[player.getMediaItemAt(i).mediaId]).flatMap { listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it) }) {
+                    listOfNotNull(track).flatMap { listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it) + picking(it) }, track) {
                 player.seekToDefaultPosition(i)
                 start(player)
             }
         }
     }
+
+    private fun picking(track: Track): Options = listOf("select several" to { if (track !in picked) pick(track) })
 
     private fun visiting(track: Track): Options = listOf(
         "go to album" to { albums(tracks).find { track in it.tracks }?.let { visit(2, it) }; Unit },
@@ -551,7 +597,11 @@ class MainActivity : Activity() {
             adapter = this@MainActivity.adapter
             isFastScrollEnabled = true
             divider = null
-            setOnItemClickListener { _, _, at, _ -> hideKeyboard(); rows[at].open() }
+            setOnItemClickListener { _, _, at, _ -> 
+                hideKeyboard()
+                val row = rows[at]
+                if (picked.isNotEmpty() && row.track != null) pick(row.track) else row.open()
+            }
             setOnScrollListener(object : AbsListView.OnScrollListener {
                 override fun onScroll(view: AbsListView, first: Int, shown: Int, all: Int) = Unit
                 override fun onScrollStateChanged(view: AbsListView, state: Int) {
@@ -559,12 +609,24 @@ class MainActivity : Activity() {
                 }
             })
             setOnItemLongClickListener { _, _, at, _ ->
-                more(rows[at])
+                val track = rows[at].track
+                if (track != null) { hideKeyboard(); pick(track) } else more(rows[at])
                 true
             }
         }
         empty = button("", null) { if (!mayRead(this)) allow() }
         trouble = button("some songs did not play  [ why? ]", null) { explain() }.apply { textSize = 13f; setTextColor(ACCENT) }
+        amount = label(14f, ACCENT).apply { gravity = Gravity.CENTER_VERTICAL; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        picking = LinearLayout(this).apply {
+            background = framed(RAISED, ACCENT)
+            visibility = View.GONE
+            fun add(view: View, wide: Int) = addView(view, LinearLayout.LayoutParams(dp(wide), dp(52)))
+            add(button("x", "Stop selecting", ::unpick), 44)
+            addView(amount, LinearLayout.LayoutParams(0, dp(52), 1f))
+            add(button("all", "Select all", ::pickAll).apply { textSize = 14f }, 44)
+            add(button("add to playlist", null) { choosePlaylist(picked.toList(), ::unpick) }.apply { textSize = 13f }, 128)
+            add(button("...", "More for the selected songs", ::morePicked), 44)
+        }
         titles = listOf(label(15f, ACCENT), label(20f, ACCENT).apply { gravity = Gravity.CENTER })
         details = listOf(label(12f, TEXT), label(14f, TEXT).apply { gravity = Gravity.CENTER })
         starts = List(2) { button("|>", "Play") { player?.let { if (it.isPlaying) it.pause() else start(it) } } }
@@ -583,6 +645,7 @@ class MainActivity : Activity() {
         lists = column(bar(tabs, 48), searching, heading).apply {
             addView(FrameLayout(this@MainActivity).apply { addView(list); addView(empty) }, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(trouble, LinearLayout.LayoutParams(-1, dp(48)))
+            addView(picking, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(6), dp(4), dp(6), 0) })
             addView(small, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(6), dp(4), dp(6), dp(6)) })
         }
 

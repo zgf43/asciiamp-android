@@ -297,10 +297,56 @@ class PlayerTest {
         broken.delete()
     }
 
-    /** Press and hold a row, then choose. */
+    /** Open the menu of a row, then choose. */
     private fun hold(row: Int, choice: String) {
-        list().onItemLongClickListener!!.onItemLongClick(list(), null, row, 0)
+        (list().adapter.getView(row, null, list()) as ViewGroup).getChildAt(1).performClick()
         choose(choice)
+    }
+
+    private fun pressLong(row: Int) {
+        list().onItemLongClickListener!!.onItemLongClick(list(), null, row, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun picksSeveralSongsForAPlaylist() {
+        pressLong(0)
+        assertEquals(listOf("[x] carrier Tone", "[ ] Escape Sequence", "[ ] found.ogg", "[ ] Neon Backspace", "1 empty file left out"), titles())
+        tapRow(3)
+        tapRow(2)
+        tapRow(2) // and off again
+        assertTrue(shows("2 selected"))
+        assertEquals(0, player.mediaItemCount) // picking does not play
+        picture("picking")
+        all().filterIsInstance<EditText>().single().setText("escape") // searching keeps what was picked
+        tapRow(0)
+        assertTrue(shows("3 selected"))
+        tap("add to playlist")
+        answer("Trip")
+        assertFalse(shows("selected"))
+        assertEquals(listOf("a.flac", "02.mp3", "01.mp3"), Playlists(File(app.filesDir, "playlists.json"))["Trip"].map { it.substringAfterLast('/') })
+
+        tap("lists")
+        back() // clears the search
+        tapRow(0)
+        pressLong(0)
+        tap("Select all")
+        assertTrue(shows("3 selected"))
+        tapRow(2)
+        tap("More for the selected songs")
+        choose("remove from playlist")
+        assertEquals(listOf("Escape Sequence"), titles())
+        assertFalse(shows("selected"))
+
+        tap("albums") // albums still open while picking
+        tapRow(1)
+        hold(0, "select several")
+        back()
+        assertFalse(shows("selected"))
+        assertTrue(shows("< Night Shift")) // back only stopped the picking
+        pressLong(1)
+        tap("More for the selected songs")
+        choose("add to queue")
+        settle { player.mediaItemCount == 1 }
     }
 
     private fun panel() = all(ShadowDialog.getLatestDialog()!!.window!!.decorView)
