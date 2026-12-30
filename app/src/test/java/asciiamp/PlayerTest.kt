@@ -238,8 +238,16 @@ class PlayerTest {
         sound.flip()
         Heard.write(sound, 0, 44100, 1, C.ENCODING_PCM_16BIT)
         Heard.playing(true)
-        for (frame in 750 until 890) { Heard.at(frame * 1_000_000L / 30); scene.listen(1 / 30f) }
-        picture("player")
+        for (name in SCENES.keys) {
+            assertTrue(shows("[ $name ]"))
+            for (frame in 750 until 890) { Heard.at(frame * 1_000_000L / 30); scene.listen(1 / 30f) }
+            picture("player-$name")
+            scene.performClick() // on to the next, and at the end back to the first
+        }
+        tap("Visualizer: lofi. Choose another.")
+        choose("vinyl")
+        assertEquals("vinyl", scene.kind)
+        assertEquals("vinyl", controller.get().getPreferences(0).getString("scene", null))
         Heard.playing(false)
         tap("Shuffle is off")
         settle { player.shuffleModeEnabled }

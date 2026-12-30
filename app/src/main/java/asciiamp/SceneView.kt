@@ -40,19 +40,24 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.LINEAR_TEXT_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
         .apply { typeface = Typeface.MONOSPACE }
     private var rate = 0
-    private var spectrum = Spectrum(44100, Lofi.BANDS)
+    private var spectrum = Spectrum(44100, Scene.BANDS)
     private var rhythm = Rhythm()
     private val around = FloatArray(Spectrum.SIZE)
     private var before = FloatArray(0)
-    private var lofi: Lofi? = null
+    private var scene: Scene? = null
+    var kind = "lofi"
+        set(value) {
+            field = value
+            contentDescription = "Visualizer: $value. Tap for the next one."
+            create()
+            invalidate()
+        }
     private var cellWide = 0f
     private var cellHigh = 0f
     private var last = 0L
     private var heard = 0.0
     private var stopAt = 0L
     private var running = false
-
-    init { contentDescription = "A girl with headphones nods to the music by a window at night" }
 
     fun wake() {
         if (!running) { running = true; last = 0; Choreographer.getInstance().postFrameCallback(this) }
@@ -67,7 +72,13 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
         cellHigh = cellWide * 1.9f
         paint.textSize = 100f
         paint.textSize = 100f * cellWide / paint.measureText("M")
-        lofi = Lofi((w / cellWide).toInt(), (h / cellHigh).toInt()).also { it.draw(spectrum.levels, false, null, 0f) }
+        create()
+    }
+
+    private fun create() {
+        if (cellWide == 0f) return // not on the screen yet
+        scene = SCENES.getValue(kind)((width / cellWide).toInt(), (height / cellHigh).toInt())
+            .also { it.draw(spectrum.levels, false, null, 0f) }
     }
 
     override fun doFrame(now: Long) {
@@ -87,7 +98,7 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
     fun listen(dt: Float) {
         if (rate != Heard.rate) {
             rate = Heard.rate
-            spectrum = Spectrum(rate, Lofi.BANDS)
+            spectrum = Spectrum(rate, Scene.BANDS)
             rhythm = Rhythm().apply { lead = LEAD }
             before = FloatArray(rate / 5)
         }
@@ -98,11 +109,11 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
         Heard.read(before, seconds)
         spectrum.update(around, dt)
         val beat = rhythm.update(before, rate, if (passed in 0.0..0.1) passed else dt.toDouble())
-        lofi?.draw(spectrum.levels, beat, rhythm.phase, dt)
+        scene?.draw(spectrum.levels, beat, rhythm.phase, dt)
     }
 
     override fun onDraw(canvas: Canvas) {
-        val scene = lofi ?: return
+        val scene = scene ?: return
         val left = (width - scene.width * cellWide) / 2
         val rise = -paint.ascent() * cellHigh / maxOf(1f, paint.descent() - paint.ascent())
         for (y in 0 until scene.height) {

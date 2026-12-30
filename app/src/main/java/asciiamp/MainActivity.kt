@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     private lateinit var page: View
     private lateinit var small: View
     private lateinit var scene: SceneView
+    private lateinit var picture: Button
     private lateinit var line: SeekLine
     private lateinit var titles: List<TextView>
     private lateinit var details: List<TextView>
@@ -336,6 +337,13 @@ class MainActivity : Activity() {
         show()
     }
 
+    private fun show(kind: String) {
+        scene.kind = kind
+        picture.text = "[ $kind ]"
+        picture.contentDescription = "Visualizer: $kind. Choose another."
+        getPreferences(MODE_PRIVATE).edit().putString("scene", kind).apply()
+    }
+
     /** Shows what the player is doing. */
     private fun show() {
         val player = player
@@ -451,7 +459,14 @@ class MainActivity : Activity() {
             addView(small)
         }
 
-        scene = SceneView(this)
+        scene = SceneView(this).apply {
+            setOnClickListener { SCENES.keys.toList().let { all -> show(all[(all.indexOf(kind) + 1) % all.size]) } }
+        }
+        picture = button("", null) {
+            val all = SCENES.keys.toTypedArray()
+            AlertDialog.Builder(this).setTitle("Visualizer").setItems(all) { _, which -> show(all[which]) }.show()
+        }.apply { textSize = 13f; setTextColor(DIM_TEXT) }
+        show(getPreferences(MODE_PRIVATE).getString("scene", null)?.takeIf { it in SCENES } ?: "lofi")
         line = SeekLine(this).apply {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, at: Int, byUser: Boolean) {
@@ -475,6 +490,7 @@ class MainActivity : Activity() {
         page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
+            addView(picture, LinearLayout.LayoutParams(-1, dp(48)))
             addView(scene, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(titles[1])
             addView(details[1])

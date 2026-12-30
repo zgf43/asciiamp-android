@@ -14,7 +14,7 @@ fun testSong(): FloatArray {
 }
 
 class SceneTest {
-    private fun text(scene: Lofi) = scene.chars.concatToString().chunked(scene.width).joinToString("\n")
+    private fun text(scene: Scene) = scene.chars.concatToString().chunked(scene.width).joinToString("\n")
 
     @Test fun aToneLightsUpItsOwnBand() {
         val spectrum = Spectrum(44100, 24)
@@ -27,7 +27,7 @@ class SceneTest {
 
     @Test fun sheNodsOnTheBeatAndRestsInSilence() {
         val song = testSong()
-        val spectrum = Spectrum(44100, Lofi.BANDS)
+        val spectrum = Spectrum(44100, Scene.BANDS)
         val scene = Lofi(44, 40)
         val sound = FloatArray(Spectrum.SIZE)
         fun step(frame: Int, loud: Boolean) {
@@ -49,10 +49,42 @@ class SceneTest {
     }
 
     @Test fun everySizeFits() {
-        for ((w, h) in listOf(1 to 1, 44 to 26, 44 to 60, 130 to 26, 7 to 3)) {
-            val scene = Lofi(w, h)
-            repeat(20) { scene.draw(FloatArray(Lofi.BANDS) { 1f }, it % 9 == 0, null, 0.05f) }
-            assertTrue(scene.chars.all { it in ' '..'~' } && scene.colors.all { it in 0..17 })
+        for ((name, make) in SCENES) for ((w, h) in listOf(1 to 1, 44 to 26, 44 to 60, 130 to 26, 7 to 3, 3 to 50)) {
+            val scene = make(w, h)
+            for (level in listOf(1f, 0f)) repeat(60) {
+                scene.draw(FloatArray(Scene.BANDS) { level }, it % 9 == 0, null, 0.05f)
+                assertTrue("$name $w x $h", scene.chars.all { it in ' '..'~' } && scene.colors.all { it in 0..17 })
+            }
+        }
+    }
+
+    /** Nothing may flash: the picture as a whole hardly gets brighter or darker from one frame to the next. */
+    @Test fun movesWithTheMusicButStaysCalm() {
+        val song = testSong()
+        val sound = FloatArray(Spectrum.SIZE)
+        for ((name, make) in SCENES) {
+            val spectrum = Spectrum(44100, Scene.BANDS)
+            val scene = make(44, 40)
+            val pictures = mutableSetOf<String>()
+            var before = 0f
+            var jump = 0f
+            for (frame in 0 until 450) {
+                for (i in sound.indices) sound[i] = song[(frame * 1470 + i - 2048).mod(song.size)]
+                spectrum.update(sound, 1 / 30f)
+                scene.draw(spectrum.levels, frame % 15 == 0, frame % 15 / 15f, 1 / 30f)
+                pictures += text(scene)
+                val full = scene.chars.count { it != ' ' } / 1760f
+                if (frame > 60) jump = maxOf(jump, kotlin.math.abs(full - before))
+                before = full
+            }
+            println("$name: ${pictures.size} pictures, biggest change $jump")
+            assertTrue("$name stands still", pictures.size > 100)
+            assertTrue("$name jumps by $jump", jump < 0.12f)
+            // And it comes to rest when the music stops, so that it needs no battery.
+            repeat(200) { spectrum.update(FloatArray(Spectrum.SIZE), 1 / 30f); scene.draw(spectrum.levels, false, null, 1 / 30f) }
+            val still = text(scene)
+            repeat(10) { spectrum.update(FloatArray(Spectrum.SIZE), 1 / 30f); scene.draw(spectrum.levels, false, null, 1 / 30f) }
+            assertEquals(name, still, text(scene))
         }
     }
 }

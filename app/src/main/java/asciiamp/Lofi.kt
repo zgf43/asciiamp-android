@@ -4,10 +4,7 @@ import kotlin.math.*
 import kotlin.random.Random
 
 /** The girl by the window, drawn for a tall screen. Knows nothing about Android. */
-class Lofi(val width: Int, val height: Int) {
-    val chars = CharArray(width * height)
-    val colors = ByteArray(width * height)
-
+class Lofi(width: Int, height: Int) : Scene(width, height) {
     private val random = Random(21)
     private val stars = BooleanArray(width * height) { random.nextFloat() < 0.025f }
     private val curtain = FloatArray(width * height) { random.nextFloat() }
@@ -15,9 +12,6 @@ class Lofi(val width: Int, val height: Int) {
     private val pitch = IntArray(width)
     private val share = FloatArray(width)
     private val tall = FloatArray(BANDS)
-    private var pace = 0f // 0 in silence, about 1 in loud music
-    private var pulse = 0f // 1 on the beat, then fading
-    private var time = 0f // goes on only while there is music
 
     init {
         var x = 0
@@ -31,15 +25,8 @@ class Lofi(val width: Int, val height: Int) {
         }
     }
 
-    /** [phase] is how far it is from one beat (0) to the next (1), null if there is no steady one. */
-    fun draw(levels: FloatArray, beat: Boolean, phase: Float?, dt: Float) {
+    override fun paint(dt: Float) {
         for (i in tall.indices) tall[i] += (levels[i] - tall[i]) * (1 - exp(-dt / 0.12f))
-        pace += (min(1f, 2.2f * levels.average().toFloat()) - pace) * (1 - exp(-dt / 0.5f))
-        time += dt * pace
-        pulse = if (beat) 1f else pulse * exp(-dt / 0.25f)
-
-        chars.fill(' ')
-        colors.fill(0)
         for (i in chars.indices) if (stars[i]) chars[i] = '.'
         val desk = height - 7 // the cat and the cup are in front of her
         val sill = desk - 2
@@ -51,12 +38,13 @@ class Lofi(val width: Int, val height: Int) {
         for (y in sill + 1 until height) for (x in 0 until width) set(y, x, ' ', DIM)
         for (x in 0 until width) set(desk, x, '_', 6)
 
+        val phase = phase
         val nods = if (phase == null || pace < 0.05f) pulse > 0.45f else phase < 0.3f || phase > 0.88f
         girl(desk - GIRL.size + 1, (width - GIRL[0].length) / 2, if (nods) 1 else 0)
 
         stamp(desk + 2, 3, CAT, 9)
         val tail = if (pulse > 0.4f) "~~'" else "_~,"
-        stamp(desk + 5, 16, arrayOf(tail), 9)
+        stamp(desk + 5, 16, listOf(tail), 9)
         val cup = width - 12
         stamp(desk + 3, cup, CUP, 6)
         for (step in 0 until 2) {
@@ -88,37 +76,21 @@ class Lofi(val width: Int, val height: Int) {
             line = line.replace("MM", if (nod > 0) "__" else "u`")
             val body = number >= GIRL.size - 4
             val row = top + number + if (body) 0 else nod
-            stamp(row, left, arrayOf(line), if (body) 3 else 13)
+            stamp(row, left, listOf(line), if (body) 3 else 13)
             if (!body) for (part in listOf("[##]", "=========", "'''") + eyes) {
                 if (part.isBlank() || part.all { it == '`' }) continue
                 val paint = if (part in eyes) HIGHLIGHT else if (part == "'''") 16 else 5
                 var at = line.indexOf(part)
                 while (at >= 0) {
-                    stamp(row, left + at, arrayOf(part), paint)
+                    stamp(row, left + at, listOf(part), paint)
                     at = line.indexOf(part, at + 1)
                 }
             }
         }
     }
 
-    /** Spaces let through what is behind; "`" is an empty spot. */
-    private fun stamp(top: Int, left: Int, lines: Array<String>, color: Int) {
-        lines.forEachIndexed { y, line ->
-            line.forEachIndexed { x, c -> if (c != ' ') set(top + y, left + x, if (c == '`') ' ' else c, color) }
-        }
-    }
-
-    private fun set(y: Int, x: Int, char: Char, color: Int) {
-        if (y !in 0 until height || x !in 0 until width) return
-        chars[y * width + x] = char
-        colors[y * width + x] = color.toByte()
-    }
-
-    companion object {
-        const val BANDS = 24
-        const val DIM = 0
-        const val HIGHLIGHT = 17
-        private val GIRL = arrayOf(
+    private companion object {
+        val GIRL = listOf(
             "         .-=========-.         ",
             "       .'/`,-~~~~~-.`\\'.       ",
             "      //`/`````|````\\`\\\\      ",
@@ -134,10 +106,10 @@ class Lofi(val width: Int, val height: Int) {
             "    (`.'``````\\V/``````'.`)    ",
             "     /`````````|`````````\\     ",
         )
-        private val OPEN = listOf("/@@\\", "\\@'/")
-        private val SHUT = listOf("````", "\\__/")
-        private val CAT = arrayOf("  /\\_/\\       ", " (`-.-`)____  ", "  \\`'`/`````) ", "  (_(__)___.' ")
-        private val MOON = arrayOf("  _..", ".' .'", "|  | ", "'. '.", "  '``")
-        private val CUP = arrayOf("._____.", "|`````|)", "'-----'")
+        val OPEN = listOf("/@@\\", "\\@'/")
+        val SHUT = listOf("````", "\\__/")
+        val CAT = listOf("  /\\_/\\       ", " (`-.-`)____  ", "  \\`'`/`````) ", "  (_(__)___.' ")
+        val MOON = listOf("  _..", ".' .'", "|  | ", "'. '.", "  '``")
+        val CUP = listOf("._____.", "|`````|)", "'-----'")
     }
 }
