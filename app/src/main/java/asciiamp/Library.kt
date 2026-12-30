@@ -25,6 +25,8 @@ fun plain(text: String) = MARKS.replace(Normalizer.normalize(text, Normalizer.Fo
 /** Whether every word of [search] is somewhere in [text], which is [plain] already. */
 fun matches(text: String, search: String) = plain(search).split(' ').all { it in text }
 
+const val UNKNOWN_ARTIST = "Unknown artist"
+
 data class Group(val name: String, val detail: String, val tracks: List<Track>)
 
 fun folders(tracks: List<Track>) = tracks.groupBy { it.path.substringBeforeLast('/') }
@@ -67,7 +69,7 @@ fun loadLibrary(context: Context): Library {
                 it.getString(column)?.takeUnless { text -> text.isBlank() || text == "<unknown>" } ?: other
             if (it.getLong(7) == 0L && isEmpty(context, it.getLong(0))) { empty++; continue }
             val path = text(6, "/unknown")
-            tracks += Track(it.getLong(0), text(1, path.substringAfterLast('/')), text(2, "Unknown artist"),
+            tracks += Track(it.getLong(0), text(1, path.substringAfterLast('/')), text(2, UNKNOWN_ARTIST),
                 text(3, "Unknown album"), it.getLong(4), it.getInt(5), path)
         }
     }

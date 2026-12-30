@@ -22,6 +22,7 @@ import android.widget.SectionIndexer
 import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSessionService
 import java.io.File
@@ -481,5 +482,72 @@ class PlayerTest {
         val nowhere = Playlists(File("/no/such/folder/on\u0000this/phone.json"))
         assertThrows(IOException::class.java) { nowhere.add("x", listOf("/a.mp3")) }
         assertEquals(emptyList<String>(), nowhere.names) // it does not pretend
+    }
+
+    private fun item(title: String, artist: String) = MediaItem.Builder().setMediaId(title)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).build()).build().playable()
+
+    private fun order(player: Player) = shuffled(player.currentTimeline)
+
+    @Test fun shufflePlaysEverySongAndKeepsArtistsApart() {
+        val other = buildPlayer(app)
+        val items = List(30) { item("song $it", "artist ${it / 10}") } // three artists, ten songs each
+        other.setMediaItems(items, 17, 0)
+        other.shuffleModeEnabled = true
+        assertEquals(17, order(other).first()) // so all others are still to come
+        assertEquals((0 until 30).toList(), order(other).sorted())
+        assertTrue(order(other).zipWithNext().none { (a, b) -> a / 10 == b / 10 })
+        assertEquals(17, other.currentMediaItemIndex)
+
+        other.setMediaItems(items, 4, 0) // a new list, with shuffle on already
+        assertEquals(4, order(other).first())
+        assertTrue(order(other).zipWithNext().none { (a, b) -> a / 10 == b / 10 })
+
+        repeat(5) { other.seekToNextMediaItem() }
+        val before = order(other)
+        val chosen = before[20]
+        other.seekToDefaultPosition(chosen) // the user taps a song further on
+        assertEquals(before.take(6) + chosen, order(other).take(7))
+        assertEquals((0 until 30).toList(), order(other).sorted())
+
+        other.addMediaItem(other.currentMediaItemIndex + 1, item("now", "x")) // play next
+        assertEquals(other.currentMediaItemIndex + 1, order(other)[7])
+        other.addMediaItems(List(5) { item("later $it", "y") })
+        assertTrue(order(other).indexOf(33) > 6 && order(other).size == 36)
+        other.removeMediaItem(0)
+        assertEquals((0 until 35).toList(), order(other).sorted())
+        other.release()
+    }
+
+    @Test fun shuffleWithRepeatNeverRunsOutOrRepeatsEarly() {
+        val other = buildPlayer(app)
+        for (size in listOf(2, 3, 5, 12)) {
+            other.setMediaItems(List(size) { item("song $it", "artist $it") })
+            other.shuffleModeEnabled = true
+            other.repeatMode = Player.REPEAT_MODE_ALL
+            val heard = MutableList(size * 5) { pass(); other.currentMediaItemIndex.also { other.seekToNextMediaItem() } }
+            assertEquals(size, heard.take(size).toSet().size)
+            assertEquals((0 until size).toSet(), heard.takeLast(size * 2).toSet())
+            heard.windowed(maxOf(2, size / 3 + 1)).forEach { assertEquals("$size: $heard", it.size, it.toSet().size) }
+        }
+        other.release()
+    }
+
+    @Test fun carriesOnWithTheSameRound() {
+        val tracks = List(20) { Track(it + 1L, "t$it", "a${it % 4}", "b", 1, it, "/m/$it.mp3") }
+        val one = buildPlayer(app)
+        one.setMediaItems(tracks.map { it.toItem() })
+        one.shuffleModeEnabled = true
+        repeat(7) { one.seekToNextMediaItem() }
+        val ids = order(one).map { one.getMediaItemAt(it).mediaId }
+        val now = one.currentMediaItem!!.mediaId
+        save(one, app)
+        one.release()
+        val gone = ids[12] // deleted in the meantime
+        val two = buildPlayer(app)
+        restore(two, app, tracks.filter { "${it.id}" != gone })
+        assertEquals(now, two.currentMediaItem!!.mediaId)
+        assertEquals(ids - gone, order(two).map { two.getMediaItemAt(it).mediaId })
+        two.release()
     }
 }

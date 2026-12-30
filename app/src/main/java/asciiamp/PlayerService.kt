@@ -58,6 +58,7 @@ fun buildPlayer(context: Context): ExoPlayer {
         .setHandleAudioBecomingNoisy(true) // and when the headphones are pulled out
         .setWakeMode(C.WAKE_MODE_LOCAL)
         .build()
+    Mixer(player)
     player.addListener(object : Player.Listener {
         private var broken = 0
 
@@ -89,12 +90,14 @@ fun save(player: Player, context: Context) {
         .putInt("index", player.currentMediaItemIndex)
         .putLong("position", player.currentPosition)
         .putBoolean("shuffle", player.shuffleModeEnabled)
+        .putString("order", shuffled(player.currentTimeline).joinToString(","))
         .putInt("repeat", player.repeatMode)
         .apply()
 }
 
 /** The queue of last time, paused where it was, without songs that are gone. */
-fun restore(player: Player, context: Context, tracks: List<Track>) {
+@OptIn(UnstableApi::class)
+fun restore(player: ExoPlayer, context: Context, tracks: List<Track>) {
     val saved = store(context)
     val known = tracks.associateBy { "${it.id}" }
     val ids = saved.getString("ids", "")!!.split(",")
@@ -105,9 +108,13 @@ fun restore(player: Player, context: Context, tracks: List<Track>) {
     val position = if (same) saved.getLong("position", 0) else 0
     val shuffle = saved.getBoolean("shuffle", false)
     val repeat = saved.getInt("repeat", Player.REPEAT_MODE_OFF)
+    val places = ids.indices.filter { ids[it] in known }.withIndex().associate { it.value to it.index }
+    val order = saved.getString("order", "")!!.split(",").mapNotNull { places[it.toIntOrNull()] }
     val at = ids.take(index).count { it in known }.coerceAtMost(queue.size - 1)
     player.shuffleModeEnabled = shuffle
     player.repeatMode = repeat
     player.setMediaItems(queue.map { it.toItem() }, at, position)
+    // The same round goes on. Without a usable one, the player has just mixed a new one.
+    if (shuffle && order.sorted() == queue.indices.toList()) player.setShuffleOrder(Mixed(order, false, player::getCurrentMediaItemIndex))
     player.prepare()
 }
