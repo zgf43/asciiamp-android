@@ -73,6 +73,10 @@ fun Context.cover() = ImageView(this).apply {
 
 private val MENU_ICONS = mapOf(
     "play" to R.drawable.ic_play, "play next" to R.drawable.ic_queue, "add to queue" to R.drawable.ic_add,
+    "play in new queue" to R.drawable.ic_queue, "+ new queue" to R.drawable.ic_add, "rename queue" to R.drawable.ic_edit,
+    "delete queue" to R.drawable.ic_delete, "to the top" to R.drawable.ic_move, "up" to R.drawable.ic_move, "down" to R.drawable.ic_move,
+    "to the bottom" to R.drawable.ic_move, "back up playlists" to R.drawable.ic_playlist, "restore a backup" to R.drawable.ic_folder,
+    "adjust the timing" to R.drawable.ic_edit, "reset" to R.drawable.ic_close,
     "add to playlist" to R.drawable.ic_playlist, "+ new playlist" to R.drawable.ic_add, "go to album" to R.drawable.ic_album,
     "go to artist" to R.drawable.ic_artist, "select several" to R.drawable.ic_check, "rename" to R.drawable.ic_edit,
     "delete playlist" to R.drawable.ic_delete, "yes, delete it" to R.drawable.ic_delete, "cancel" to R.drawable.ic_close,

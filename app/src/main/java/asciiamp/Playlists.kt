@@ -2,6 +2,7 @@ package io.github.zgf43.asciiamp
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import org.json.JSONArray
@@ -18,8 +19,7 @@ class Playlists(private val file: File) {
 
     init {
         if (file.exists()) try {
-            val saved = JSONObject(file.readText())
-            for (name in saved.keys()) lists[name] = saved.getJSONArray(name).let { all -> List(all.length()) { all.getString(it) } }
+            lists.putAll(read(JSONObject(file.readText())))
         } catch (e: JSONException) {
             file.copyTo(File(file.path + ".damaged"), overwrite = true) // the next change writes over it
         }
@@ -42,6 +42,38 @@ class Playlists(private val file: File) {
     fun delete(name: String) = change { lists.remove(name) }
 
     fun rename(old: String, new: String) = change { val songs = this[old]; lists.remove(old); lists[new] = songs }
+
+    /** Puts the songs of [paths] into that order. The places of others, which are not on the phone now, stay. */
+    fun sort(name: String, paths: List<String>) {
+        val sorted = paths.iterator()
+        val which = paths.toSet()
+        change { lists[name] = this[name].map { if (it in which) sorted.next() else it } }
+    }
+
+    /** All lists as text, to be kept outside the app. */
+    fun backup() = JSONObject().put("asciiamp", 1).put("playlists", JSONObject(lists.mapValues { (_, songs) -> JSONArray(songs) })).toString(1)
+
+    /**
+     * Brings back the lists of a [backup] and says how many. Lists with the same name get what they lack.
+     * A song that is now in another folder is found by the name of its file, if only one of [here] has it.
+     */
+    fun restore(backup: String, here: List<String>): Int {
+        val old = try { read(JSONObject(backup).getJSONObject("playlists")) }
+        catch (e: JSONException) { throw IOException("this is no asciiamp backup", e) }
+        val known = here.toSet()
+        val named = here.groupBy { it.substringAfterLast('/') }
+        change {
+            for ((name, songs) in old) {
+                val found = songs.map { if (it in known) it else named[it.substringAfterLast('/')]?.singleOrNull() ?: it }
+                lists[name] = (this[name] + found).distinct()
+            }
+        }
+        return old.size
+    }
+
+    private fun read(saved: JSONObject) = saved.keys().asSequence().associateWith { name ->
+        saved.getJSONArray(name).let { all -> List(all.length()) { all.getString(it) } }
+    }
 
     /** Changes the lists only if that can be saved as well. */
     private fun change(how: () -> Unit) {

@@ -1,5 +1,6 @@
 package io.github.zgf43.asciiamp
 
+import android.app.Activity
 import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -22,11 +23,13 @@ import android.widget.HeaderViewListAdapter
 import android.widget.ImageView
 import android.widget.ListView
 import android.widget.SectionIndexer
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSessionService
 import java.io.File
 import java.io.FileNotFoundException
@@ -71,6 +74,19 @@ class Songs : ContentProvider() {
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, where: String?, with: Array<String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, where: String?, with: Array<String>?) = 0
+}
+
+/** The app that keeps files, with one file. */
+class Files : ContentProvider() {
+    override fun onCreate() = true
+    override fun query(uri: Uri, columns: Array<String>?, where: String?, with: Array<String>?, order: String?) = null
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor = ParcelFileDescriptor.open(kept, ParcelFileDescriptor.parseMode(mode))
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, where: String?, with: Array<String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, where: String?, with: Array<String>?) = 0
+
+    companion object { val kept: File = File.createTempFile("kept", ".json").apply { deleteOnExit() } }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -132,6 +148,9 @@ class PlayerTest {
     private fun back() { controller.get().onBackPressed(); shadowOf(Looper.getMainLooper()).idle() }
 
     private fun shows(words: String) = all().any { it.isShown && (it as? TextView)?.text?.contains(words) == true }
+
+    /** Notes fade at once on the simulated phone. */
+    private fun said(words: String) = all().any { (it as? TextView)?.text?.contains(words) == true }
 
     private fun reads(words: String) = all().any { it.isShown && (it as? TextView)?.text?.toString().equals(words, true) }
 
@@ -220,9 +239,9 @@ class PlayerTest {
         val tracks = loadLibrary(app).tracks
         player.setMediaItems(tracks.map { it.toItem() }, 2, 5000)
         player.repeatMode = Player.REPEAT_MODE_ALL
-        save(player, app)
+        Queues(player as ExoPlayer, app).save()
         val other = buildPlayer(app)
-        restore(other, app, tracks.drop(1))
+        Queues(other, app).restore(tracks.drop(1))
         assertEquals(3, other.mediaItemCount)
         assertEquals("${tracks[2].id}", other.currentMediaItem!!.mediaId)
         assertEquals(5000, other.currentPosition)
@@ -324,7 +343,7 @@ class PlayerTest {
 
     /** Open the menu of a row, then choose. */
     private fun hold(row: Int, choice: String) {
-        (list().adapter.getView(row, null, list()) as ViewGroup).getChildAt(2).performClick()
+        (list().adapter.getView(row, null, list()) as ViewGroup).getChildAt(3).performClick()
         choose(choice)
     }
 
@@ -495,6 +514,214 @@ class PlayerTest {
         assertEquals(listOf("/storage/emulated/0/Music/Dial-up/a.flac"), saved["Dawn"])
     }
 
+    private fun ids() = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+
+    @Test fun keepsSeveralQueuesWithTheirPlaces() {
+        tap("albums")
+        hold(1, "play in new queue") // the queue is empty, so that is the one
+        settle { ids() == listOf("2", "1") }
+        val all = PlayerService.shared!!
+        assertEquals(listOf("Night Shift"), all.names)
+        player.pause()
+        hold(0, "play in new queue")
+        settle { ids() == listOf("3") }
+        player.pause()
+        assertEquals(listOf("Night Shift", "Dial-up"), all.names)
+        hold(0, "add to queue")
+        choose("Night Shift") // the one that waits
+        tap("queue")
+        assertTrue(shows("Dial-up") && shows("1 song, queue 2 of 2"))
+        tap("Change the queue")
+        picture("queues", ShadowDialog.getLatestDialog()!!.window!!.decorView)
+        choose("Night Shift, 3 songs")
+        settle { ids() == listOf("2", "1", "3") }
+        player.seekTo(1, 5000)
+        all.open(1, loadLibrary(app).tracks)
+        assertEquals(listOf("3"), ids())
+        all.open(0, loadLibrary(app).tracks)
+        assertEquals(1, player.currentMediaItemIndex)
+        assertEquals(5000, player.currentPosition)
+        settle { titles().size == 3 }
+        picture("queue-named")
+
+        tap("More for this list")
+        choose("rename queue")
+        answer("Dial-up") // taken
+        assertEquals(listOf("Dial-up 2", "Dial-up"), all.names)
+        tap("Change the queue")
+        choose("+ new queue")
+        answer("Later")
+        settle { player.mediaItemCount == 0 && shows("The queue is empty") }
+        assertEquals(listOf("Dial-up 2", "Dial-up", "Later"), all.names)
+
+        // All of it is there after a restart, also that this one is empty.
+        val other = buildPlayer(app)
+        val again = Queues(other, app).apply { restore(loadLibrary(app).tracks) }
+        assertEquals(listOf(3, 1, 0), again.names.indices.map(again::size))
+        assertEquals(2, again.now)
+        again.open(0, loadLibrary(app).tracks)
+        assertEquals(listOf("2", "1", "3"), List(3) { other.getMediaItemAt(it).mediaId })
+        other.release()
+
+        tap("More for this list")
+        choose("delete queue")
+        choose("yes, delete it")
+        settle { ids() == listOf("3") }
+        assertEquals(listOf("Dial-up 2", "Dial-up"), all.names)
+        all.open(0, loadLibrary(app).tracks)
+        all.delete(loadLibrary(app).tracks) // the first: the one after it takes over
+        assertEquals(listOf("Dial-up"), all.names)
+        assertEquals(listOf("3"), ids())
+        all.delete(loadLibrary(app).tracks)
+        assertEquals(listOf("Queue 1"), all.names)
+        assertEquals(0, player.mediaItemCount)
+    }
+
+    @Test fun keepsAQueueWhoseSongsAreOutOfReach() {
+        val tracks = loadLibrary(app).tracks
+        val one = buildPlayer(app)
+        one.setMediaItems(tracks.map { it.toItem() })
+        Queues(one, app).save()
+        one.clearMediaItems()
+        val two = Queues(one, app)
+        two.restore(emptyList()) // the music may not be read
+        two.restore(listOf(Track(99, "x", "y", "z", 1, 1, "/x"))) // the card is out
+        two.save()
+        two.restore(tracks)
+        assertEquals(tracks.size, one.mediaItemCount)
+        one.release()
+    }
+
+    /** Drags the handle of a row down by so many rows. */
+    private fun drag(row: Int, by: Int, picture: String? = null) {
+        repeat(20) { pass() }
+        val view = list().getChildAt(row - list().firstVisiblePosition) as ViewGroup
+        val handle = view.getChildAt(2)
+        assertTrue(handle.isShown)
+        val at = IntArray(2).also(handle::getLocationInWindow)
+        val x = at[0] + handle.width / 2f
+        val y = at[1] + handle.height / 2f
+        val start = SystemClock.uptimeMillis()
+        for (i in 0..10) {
+            if (i == 10 && picture != null) picture(picture)
+            val action = if (i == 0) MotionEvent.ACTION_DOWN else if (i == 10) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE
+            val touch = MotionEvent.obtain(start, start + i * 10, action, x, y + by * view.height * minOf(i, 9) / 9f, 0)
+            controller.get().dispatchTouchEvent(touch)
+            touch.recycle()
+            pass()
+        }
+        repeat(20) { pass() }
+    }
+
+    @Test fun movesSongsInTheQueueAndInPlaylists() {
+        player.setMediaItems(loadLibrary(app).tracks.map { it.toItem() })
+        settle { controller.get().player!!.mediaItemCount == 4 }
+        tap("queue")
+        assertEquals(listOf("3", "2", "4", "1"), ids())
+        drag(0, 2, "dragging")
+        settle { ids() == listOf("2", "4", "3", "1") }
+        assertEquals("3", player.currentMediaItem!!.mediaId) // it plays on
+        assertEquals("carrier Tone, playing", titles()[2])
+        drag(3, -3)
+        settle { ids() == listOf("1", "2", "4", "3") }
+        tap("Move Neon Backspace") // without dragging
+        choose("to the bottom")
+        settle { ids() == listOf("2", "4", "3", "1") }
+
+        val file = File(app.filesDir, "playlists.json")
+        tap("songs")
+        for (row in 0..2) { hold(row, "add to playlist"); if (row == 0) answer("Trip") else choose("Trip") }
+        assertFalse(all(list()).any { it.isShown && it.contentDescription == "Move carrier Tone" }) // only where there is an order to change
+        tap("playlists")
+        tapRow(0)
+        assertEquals(listOf("carrier Tone", "Escape Sequence", "found.ogg"), titles().map { it.removeSuffix(", playing") })
+        drag(2, -2)
+        assertEquals(listOf("found.ogg", "carrier Tone", "Escape Sequence"), titles().map { it.removeSuffix(", playing") })
+        assertEquals(listOf("found.ogg", "a.flac", "01.mp3"), Playlists(file)["Trip"].map { it.substringAfterLast('/') })
+        picture("playlist")
+    }
+
+    @Test fun movingKeepsTheTurnsOfShuffle() {
+        val other = buildPlayer(app)
+        other.setMediaItems(List(12) { item("song $it", "artist $it") })
+        other.shuffleModeEnabled = true
+        repeat(3) { other.seekToNextMediaItem() }
+        fun turns() = order(other).map { other.getMediaItemAt(it).mediaId }
+        val before = turns()
+        val now = other.currentMediaItemIndex
+        other.moveMediaItem((now + 5) % 12, (now + 8) % 12)
+        assertEquals(before, turns())
+        val last = before.last()
+        val from = (0 until 12).first { other.getMediaItemAt(it).mediaId == last }
+        val here = other.currentMediaItemIndex
+        other.moveMediaItem(from, if (from > here) here + 1 else here) // to right after this one
+        assertEquals(before.take(4) + last + before.drop(4).dropLast(1), turns())
+        other.release()
+    }
+
+    @Test fun playlistsSurviveAsABackup() {
+        val file = File(app.filesDir, "playlists.json")
+        val music = "/storage/emulated/0/Music"
+        Playlists(file).apply { add("Trip", listOf("$music/Dial-up/a.flac", "/old/card/02.mp3", "/gone.mp3")); add("Șatra", listOf("$music/Night Shift/01.mp3")) }
+        controller.recreate()
+        settle { list().count == 5 }
+        tap("playlists")
+        assertTrue(shows("2 playlists"))
+        tap("More for this list")
+        choose("back up playlists")
+        val asked = shadowOf(controller.get()).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, asked.intent.action)
+        val uri = Uri.parse("content://files/backup")
+        Robolectric.buildContentProvider(Files::class.java).create(ProviderInfo().apply { authority = "files" })
+        Files.kept.writeText("x".repeat(5000)) // an older and longer backup is written over
+        shadowOf(controller.get()).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(uri))
+        settle { said("Playlists backed up") }
+
+        file.delete() // as if the app was installed anew
+        controller.recreate()
+        settle { list().count == 5 }
+        tap("playlists")
+        assertTrue(shows("No playlists yet"))
+        val kept = Files.kept.readText()
+        fun restore(text: String) {
+            tap("More for this list")
+            choose("restore a backup")
+            val again = shadowOf(controller.get()).nextStartedActivityForResult
+            Files.kept.writeText(text)
+            shadowOf(controller.get()).receiveResult(again.intent, Activity.RESULT_OK, Intent().setData(uri))
+        }
+        restore("no backup")
+        settle { said("this is no asciiamp backup") }
+        restore(kept)
+        settle { said("Restored 2 playlists") }
+        assertEquals(listOf("Șatra", "Trip").toSet(), titles().toSet())
+        val lists = Playlists(file)
+        // One song was found in its new folder, and the one that is gone is not forgotten.
+        assertEquals(listOf("$music/Dial-up/a.flac", "$music/Night Shift/02.mp3", "/gone.mp3"), lists["Trip"])
+        lists.add("Trip", listOf("/new.mp3"))
+        lists.restore(kept, emptyList()) // what is there already stays
+        assertTrue("/new.mp3" in lists["Trip"])
+        lists.sort("Trip", listOf("/new.mp3", "$music/Night Shift/02.mp3", "$music/Dial-up/a.flac"))
+        assertEquals("/new.mp3", lists["Trip"][0])
+        assertEquals("/gone.mp3", lists["Trip"][2])
+        assertThrows(IOException::class.java) { lists.restore("{\"playlists\": {\"a\": 3}}", emptyList()) }
+    }
+
+    @Test fun theTimingOfThePictureCanBeSet() {
+        tapRow(3)
+        tap("Open the player")
+        val scene = all().filterIsInstance<SceneView>().single()
+        tap("Visualizer: ${scene.kind}. Choose another.")
+        choose("adjust the timing")
+        val bar = panel().filterIsInstance<SeekBar>().single()
+        assertEquals(30, bar.progress)
+        shadowOf(bar).onSeekBarChangeListener.onProgressChanged(bar, 45, true)
+        assertEquals(150, scene.delay)
+        picture("timing", ShadowDialog.getLatestDialog()!!.window!!.decorView)
+        choose("ok")
+        assertEquals(150, controller.get().getPreferences(0).getInt("delay", 0))
+    }
+
     @Test fun neverLosesPlaylistsSilently() {
         val file = File.createTempFile("lists", ".json").apply { writeText("{ half a fi") }
         val lists = Playlists(file)
@@ -565,11 +792,11 @@ class PlayerTest {
         repeat(7) { one.seekToNextMediaItem() }
         val ids = order(one).map { one.getMediaItemAt(it).mediaId }
         val now = one.currentMediaItem!!.mediaId
-        save(one, app)
+        Queues(one, app).save()
         one.release()
         val gone = ids[12] // deleted in the meantime
         val two = buildPlayer(app)
-        restore(two, app, tracks.filter { "${it.id}" != gone })
+        Queues(two, app).restore(tracks.filter { "${it.id}" != gone })
         assertEquals(now, two.currentMediaItem!!.mediaId)
         assertEquals(ids - gone, order(two).map { two.getMediaItemAt(it).mediaId })
         two.release()

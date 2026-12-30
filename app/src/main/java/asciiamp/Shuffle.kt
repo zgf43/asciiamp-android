@@ -102,6 +102,22 @@ class Mixed(val order: List<Int>, val fresh: Boolean, private val current: () ->
     override fun cloneAndRemove(from: Int, to: Int): ShuffleOrder =
         Mixed(order.filter { it !in from until to }.map { if (it >= to) it - (to - from) else it }, fresh, current)
 
+    /** Every song keeps its turn, except that one moved to right after the current song comes next here too. */
+    override fun cloneAndMove(from: Int, to: Int, at: Int): ShuffleOrder {
+        val rows = order.indices.toMutableList()
+        val moved = rows.subList(from, to).toList()
+        rows.subList(from, to).clear()
+        rows.addAll(at, moved)
+        val now = current()
+        val all = order.toMutableList()
+        if (now !in moved && at > 0 && rows[at - 1] == now) {
+            all.removeAll(moved)
+            all.addAll(all.indexOf(now) + 1, moved)
+        }
+        val places = IntArray(rows.size).also { rows.forEachIndexed { place, row -> it[row] = place } }
+        return Mixed(all.map { places[it] }, fresh, current)
+    }
+
     override fun cloneAndClear(): ShuffleOrder = Mixed(emptyList(), true, current)
 }
 

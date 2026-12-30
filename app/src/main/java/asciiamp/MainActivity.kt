@@ -1,6 +1,7 @@
 package io.github.zgf43.asciiamp
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -8,6 +9,8 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +25,7 @@ import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -45,6 +49,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
@@ -75,6 +80,10 @@ class MainActivity : Activity() {
     private var sections = emptyList<Pair<String, Int>>() // letters, and the row where each begins
     private var place: Parcelable? = null // where the list was before a group was opened
     private val picked = linkedSetOf<Track>() // while there are any, a tap on a song picks it
+    private var grabbed = -1 // the row whose handle was touched
+    private var moving = -1 // where that row is now, once it follows the finger
+    private var finger = 0f
+    private val slack by lazy { ViewConfiguration.get(this).scaledTouchSlop }
     private var paged = false // whether the page with the scene is open
     internal var player: Player? = null
         private set
@@ -89,6 +98,9 @@ class MainActivity : Activity() {
     private lateinit var headline: TextView
     private lateinit var subline: TextView
     private lateinit var out: View
+    private lateinit var starting: List<View>
+    private lateinit var queues: View
+    private lateinit var dots: View
     private lateinit var note: TextView
     private lateinit var list: ListView
     private lateinit var empty: Button
@@ -121,7 +133,7 @@ class MainActivity : Activity() {
             val row = rows[at]
             val chosen = row.track in picked
             val choosing = picked.isNotEmpty() && row.track != null
-            view.setBackgroundColor(if (chosen) 0x26F3C969 else if (row.playing) 0x1A5AF78E else 0)
+            view.setBackgroundColor(if (at == moving) 0x405AF78E else if (chosen) 0x26F3C969 else if (row.playing) 0x1A5AF78E else 0)
             val cover = view.getChildAt(0) as ImageView
             if (chosen) {
                 Covers.show(cover, null, R.drawable.ic_check)
@@ -140,6 +152,15 @@ class MainActivity : Activity() {
             }
             (words.getChildAt(1) as TextView).text = row.detail
             view.getChildAt(2).apply {
+                visibility = if (movable()) View.VISIBLE else View.GONE
+                contentDescription = "Move ${row.title}"
+                setOnTouchListener { _, touch ->
+                    if (touch.actionMasked == MotionEvent.ACTION_DOWN) { grabbed = at; finger = touch.rawY }
+                    false
+                }
+                setOnClickListener { askWhere(at) } // for who cannot drag
+            }
+            view.getChildAt(3).apply {
                 visibility = if (row.options.isEmpty() || choosing) View.INVISIBLE else View.VISIBLE
                 contentDescription = "More for ${row.title}"
                 setOnClickListener { more(row) }
@@ -153,6 +174,7 @@ class MainActivity : Activity() {
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS // or the row itself could not be tapped
         addView(cover(), LinearLayout.LayoutParams(dp(48), dp(48)).apply { setMargins(dp(12), dp(7), dp(14), dp(7)) })
         addView(column(label(16f, TEXT), label(13f, DIM_TEXT)), LinearLayout.LayoutParams(0, -2, 1f))
+        addView(icon(R.drawable.ic_move, null) {}.apply { tint(DIM_TEXT); isFocusable = false }, LinearLayout.LayoutParams(dp(44), dp(56)))
         addView(icon(R.drawable.ic_more, null) {}.apply { tint(DIM_TEXT); isFocusable = false }, LinearLayout.LayoutParams(dp(52), dp(56)))
     }
 
@@ -204,6 +226,7 @@ class MainActivity : Activity() {
         clock.removeCallbacksAndMessages(null)
         scene.playing = false
         scene.sleep()
+        drop(false)
     }
 
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) = load()
@@ -255,12 +278,84 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(touch: MotionEvent): Boolean {
+        if (grabbed >= 0) return drag(touch)
         if (!swipes.onTouchEvent(touch)) return super.dispatchTouchEvent(touch)
-        // The row below the finger must not take the swipe for a tap.
+        cancel(touch) // the row below the finger must not take the swipe for a tap
+        return true
+    }
+
+    private fun cancel(touch: MotionEvent) {
         val end = MotionEvent.obtain(touch).apply { action = MotionEvent.ACTION_CANCEL }
         super.dispatchTouchEvent(end)
         end.recycle()
+    }
+
+    // -------------------------------------------------------------- moving
+
+    private fun movable() = picked.isEmpty() && rows.size > 1 && (playlist != null || tab == 0 && group == null)
+
+    private fun drag(touch: MotionEvent): Boolean {
+        val ends = touch.actionMasked == MotionEvent.ACTION_UP || touch.actionMasked == MotionEvent.ACTION_CANCEL
+        if (moving < 0) {
+            if (touch.actionMasked != MotionEvent.ACTION_MOVE || abs(touch.rawY - finger) < slack) {
+                if (ends || touch.actionMasked == MotionEvent.ACTION_DOWN) grabbed = -1
+                return super.dispatchTouchEvent(touch)
+            }
+            cancel(touch)
+            moving = grabbed
+            list.post(scroll)
+        }
+        finger = touch.rawY
+        follow()
+        if (ends) drop(touch.actionMasked == MotionEvent.ACTION_UP)
         return true
+    }
+
+    /** Puts the row where the finger is. */
+    private fun follow() {
+        val top = IntArray(2).also(list::getLocationOnScreen)[1]
+        val y = (finger - top).toInt().coerceIn(0, maxOf(0, list.height - 1))
+        val to = list.pointToPosition(list.width / 2, y).takeIf { it in rows.indices } ?: if (y > list.height / 2 && list.lastVisiblePosition == rows.lastIndex) rows.lastIndex else return
+        if (to != moving) {
+            rows = rows.toMutableList().apply { add(to, removeAt(moving)) }
+            moving = to
+        }
+        adapter.notifyDataSetChanged()
+    }
+
+    /** Near an edge the list goes on by itself. */
+    private val scroll = object : Runnable {
+        override fun run() {
+            if (moving < 0) return
+            val y = finger - IntArray(2).also(list::getLocationOnScreen)[1]
+            val step = if (y < dp(56)) -dp(7) else if (y > list.height - dp(56)) dp(7) else 0
+            if (step != 0 && list.canScrollList(step)) { list.scrollListBy(step); follow() }
+            list.postDelayed(this, 16)
+        }
+    }
+
+    private fun drop(here: Boolean) {
+        val from = grabbed
+        val to = moving
+        grabbed = -1
+        moving = -1
+        if (to < 0) return
+        if (here) move(from, to, rows) else fill()
+    }
+
+    /** [now] are the rows with the song in its new place. */
+    private fun move(from: Int, to: Int, now: List<Row>) {
+        val name = playlist
+        if (from == to) fill()
+        else if (name != null) keep { playlists.sort(name, now.mapNotNull { it.track?.path }) }
+        else { player?.moveMediaItem(from, to); fill() }
+    }
+
+    private fun askWhere(at: Int) {
+        fun to(place: Int) = move(at, place, rows.toMutableList().apply { add(place, removeAt(at)) })
+        val up: Options = if (at == 0) emptyList() else listOf("to the top" to { to(0) }, "up" to { to(at - 1) })
+        val down: Options = if (at == rows.lastIndex) emptyList() else listOf("down" to { to(at + 1) }, "to the bottom" to { to(rows.lastIndex) })
+        panel("Move ${rows[at].title}", null, up + down)
     }
 
     // --------------------------------------------------------------- lists
@@ -305,6 +400,7 @@ class MainActivity : Activity() {
     }
 
     private fun fill() {
+        if (moving >= 0) return // it is done once the row is dropped
         playlist?.let { group = groupOf(it) }
         val group = group
         val now = player?.currentMediaItem?.mediaId
@@ -327,11 +423,21 @@ class MainActivity : Activity() {
         adapter.notifyDataSetChanged()
         searching.visibility = if (group == null && tab != 0) View.VISIBLE else View.GONE
         val whole = group == null && tab == 4 && rows.any { it.track != null }
-        heading.visibility = if (group != null || whole) View.VISIBLE else View.GONE
+        val all = PlayerService.shared
+        val queued = group == null && tab == 0 && all != null
+        val listed = group == null && tab == 5
+        heading.visibility = if (group != null || whole || queued || listed) View.VISIBLE else View.GONE
+        for (button in starting) button.visibility = if (queued || listed) View.GONE else View.VISIBLE
+        queues.visibility = if (queued) View.VISIBLE else View.GONE
+        dots.visibility = if (queued || listed) View.VISIBLE else View.GONE
         out.visibility = if (group == null) View.GONE else View.VISIBLE
-        headline.text = group?.name ?: count(rows.count { it.track != null })
-        subline.visibility = if (group == null) View.GONE else View.VISIBLE
-        subline.text = count(rows.size)
+        headline.text = when {
+            queued -> all!!.names[all.now]
+            listed -> if (playlists.names.size == 1) "1 playlist" else "${playlists.names.size} playlists"
+            else -> group?.name ?: count(rows.count { it.track != null })
+        }
+        subline.visibility = if (group == null && !queued) View.GONE else View.VISIBLE
+        subline.text = count(rows.size) + if (queued && all!!.names.size > 1) ", queue ${all.now + 1} of ${all.names.size}" else ""
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         empty.text = when {
             !mayRead(this) -> "asciiamp needs to see your music.\n\n[ allow ]"
@@ -370,15 +476,15 @@ class MainActivity : Activity() {
         val name = playlist
         val taking: Options = if (name == null) emptyList()
         else listOf("remove from playlist" to { if (keep { playlists.remove(name, what.map { it.path }) }) unpick() })
-        panel(count(what.size), null, adding(what).take(2).map { (words, act) -> words to { act(); unpick() } } + taking)
+        panel(count(what.size), null, adding(what, "Selected songs").take(3).map { (words, act) -> words to { act(); unpick() } } + taking)
     }
 
     private fun songs(from: List<Track>, now: String?) = from.mapIndexed { i, track ->
-        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, adding(listOf(track)) + taking(track) + visiting(track) + picking(track), track) { play(from, i) }
+        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, adding(listOf(track), track.title) + taking(track) + visiting(track) + picking(track), track) { play(from, i) }
     }
 
     private fun groups(from: List<Group>) = from.map {
-        Row(it.name, it.detail, options = listOf("play" to { play(it.tracks, 0) }) + adding(it.tracks),
+        Row(it.name, it.detail, options = listOf("play" to { play(it.tracks, 0) }) + adding(it.tracks, it.name),
             cover = if (tab == 1) null else it.tracks[0], icon = pictures[tab]) {
             enter(it)
         }
@@ -396,15 +502,14 @@ class MainActivity : Activity() {
 
     private fun playlistRow(name: String): Row {
         val about = groupOf(name)
-        val options = listOf("play" to { play(about.tracks, 0) }) + adding(about.tracks) + listOf(
+        val options = listOf("play" to { play(about.tracks, 0) }) + adding(about.tracks, name) + listOf(
             "rename" to { askName("Rename $name", name) { new ->
                 if (new != name && !new.equals(name, true) && new in playlists) say("There already is a playlist called $new")
                 else keep { playlists.rename(name, new) }
                 Unit
             } },
             "delete playlist" to {
-                val about = label(13f, TEXT).apply { text = "The songs stay on the phone."; setPadding(dp(20), 0, dp(20), dp(8)) }
-                panel("Delete $name?", about, listOf("yes, delete it" to { keep { playlists.delete(name) }; Unit }, "cancel" to {}))
+                panel("Delete $name?", about("The songs stay on the phone."), listOf("yes, delete it" to { keep { playlists.delete(name) }; Unit }, "cancel" to {}))
                 Unit
             },
         )
@@ -430,6 +535,54 @@ class MainActivity : Activity() {
         panel("Add to playlist", null, listOf("+ new playlist" to { askName("New playlist", "", ::add) }) + names.map { it to { add(it) } }, icon = R.drawable.ic_playlist)
     }
 
+    private fun morePlaylists() = panel("Playlists", about("A backup is a file that stays when asciiamp is uninstalled. Keep it in Downloads or in the cloud."), listOf(
+        "back up playlists" to {
+            if (playlists.names.isEmpty()) say("There are no playlists yet")
+            else ask(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").putExtra(Intent.EXTRA_TITLE, "asciiamp playlists.json"), BACKUP)
+        },
+        // Any type: many apps that keep files do not know what a .json is.
+        "restore a backup" to { ask(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), RESTORE) },
+    ))
+
+    private fun ask(where: Intent, code: Int) {
+        try { @Suppress("DEPRECATION") startActivityForResult(where.addCategory(Intent.CATEGORY_OPENABLE), code) }
+        catch (e: ActivityNotFoundException) { say("This phone has no app to choose a file with") }
+    }
+
+    @Deprecated("The replacement needs another library")
+    override fun onActivityResult(code: Int, result: Int, answer: Intent?) {
+        val file = answer?.data
+        if (result != RESULT_OK || file == null) return
+        val text = if (code == BACKUP) playlists.backup() else ""
+        thread { // the file may be in the cloud
+            val done = runCatching {
+                if (code == BACKUP) {
+                    (contentResolver.openOutputStream(file, "wt") ?: throw IOException("the file cannot be written")).use { it.write(text.encodeToByteArray()) }
+                    null
+                } else {
+                    val most = 10_000_000
+                    val bytes = (contentResolver.openInputStream(file) ?: throw IOException("the file cannot be read")).use { from ->
+                        ByteArrayOutputStream().also { to ->
+                            val part = ByteArray(65536)
+                            while (to.size() <= most) { val got = from.read(part); if (got < 0) break; to.write(part, 0, got) }
+                        }
+                    }
+                    if (bytes.size() > most) throw IOException("this is no asciiamp backup")
+                    bytes.toString("UTF-8") to loadLibrary(this).tracks.map { it.path }
+                }
+            }
+            runOnUiThread {
+                done.onSuccess { found ->
+                    if (found == null) say("Playlists backed up")
+                    else {
+                        var lists = 0
+                        if (keep { lists = playlists.restore(found.first, found.second) }) say(if (lists == 1) "Restored 1 playlist" else "Restored $lists playlists")
+                    }
+                }.onFailure { say("That did not work: ${it.message}") }
+            }
+        }
+    }
+
     private fun askName(title: String, old: String, then: (String) -> Unit) {
         val field = EditText(this).apply {
             setText(old)
@@ -452,7 +605,7 @@ class MainActivity : Activity() {
     /** Changes the playlists, or says that it did not work. */
     private fun keep(change: () -> Unit): Boolean {
         val failed = runCatching(change).exceptionOrNull()
-        if (failed is IOException) say("Could not save the playlist: ${failed.message}") else failed?.let { throw it }
+        if (failed is IOException) say("That did not work: ${failed.message}") else failed?.let { throw it }
         fill()
         return failed == null
     }
@@ -489,11 +642,44 @@ class MainActivity : Activity() {
         "go to artist" to { artists(tracks).find { track in it.tracks }?.let { visit(3, it) }; Unit },
     )
 
-    private fun adding(what: List<Track>): Options = listOf(
+    private fun adding(what: List<Track>, name: String): Options = listOf(
         "play next" to { add(what, (player?.currentMediaItemIndex ?: 0) + 1); say("Playing next: ${count(what.size)}") },
-        "add to queue" to { add(what, Int.MAX_VALUE); say("Added ${count(what.size)} to the queue") },
+        "add to queue" to { chooseQueue(what) },
+        "play in new queue" to { PlayerService.shared?.start(name); play(what, 0); say("Playing in a new queue") },
         "add to playlist" to { choosePlaylist(what) },
     )
+
+    private fun chooseQueue(what: List<Track>) {
+        val all = PlayerService.shared ?: return
+        fun into(which: Int) {
+            if (which == all.now) add(what, Int.MAX_VALUE) else all.add(which, what)
+            say("Added ${count(what.size)} to ${if (all.names.size == 1) "the queue" else all.names[which]}")
+        }
+        if (all.names.size == 1) into(0)
+        else panel("Add to which queue?", null, all.names.mapIndexed { i, name -> (if (i == all.now) "$name (now)" else name) to { into(i) } }, icon = R.drawable.ic_queue)
+    }
+
+    private fun showQueues() {
+        val all = PlayerService.shared ?: return
+        panel("Queues", null, listOf("+ new queue" to { askName("New queue", "") { all.start(it); fill() } }) + all.names.mapIndexed { i, name ->
+            "$name, ${count(all.size(i))}${if (i == all.now) " (now)" else ""}" to { all.open(i, tracks); choose(0) }
+        }, icon = R.drawable.ic_queue)
+    }
+
+    private fun moreQueue() {
+        val all = PlayerService.shared ?: return
+        val name = all.names[all.now]
+        panel(name, null, listOf(
+            "+ new queue" to { askName("New queue", "") { all.start(it); fill() } },
+            "rename queue" to { askName("Rename $name", name) { all.rename(it); fill() } },
+            "delete queue" to {
+                panel("Delete $name?", about("The songs stay on the phone."), listOf("yes, delete it" to { all.delete(tracks); choose(0) }, "cancel" to {}))
+                Unit
+            },
+        ))
+    }
+
+    private fun about(words: String) = label(13f, TEXT).apply { isSingleLine = false; text = words; setPadding(dp(20), 0, dp(20), dp(8)) }
 
     private fun add(what: List<Track>, at: Int) {
         val player = player ?: return
@@ -535,6 +721,42 @@ class MainActivity : Activity() {
         getPreferences(MODE_PRIVATE).edit().putString("scene", kind).apply()
     }
 
+    /** Wireless headphones play later than others, and not all of them tell the phone by how much. */
+    private fun output(): String {
+        val wireless = getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
+        return if (wireless) "delay-bluetooth" else "delay"
+    }
+
+    private fun askTiming() {
+        val key = output()
+        val words = about("")
+        fun use(delay: Int) {
+            scene.delay = delay
+            getPreferences(MODE_PRIVATE).edit().putInt(key, delay).apply()
+            words.text = when {
+                delay > 0 -> "The picture comes $delay ms later."
+                delay < 0 -> "The picture comes ${-delay} ms earlier."
+                else -> "If the picture is ahead of the music, move this to the right. If it is late, to the left."
+            } + if (key == "delay") "" else "\nFor Bluetooth only."
+        }
+        val bar = SeekBar(this).apply {
+            contentDescription = "Timing of the picture"
+            max = 80
+            progress = scene.delay / 10 + 30
+            progressTintList = ColorStateList.valueOf(MAIN)
+            thumbTintList = ColorStateList.valueOf(MAIN)
+            setPadding(dp(28), dp(12), dp(28), dp(12))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, at: Int, byUser: Boolean) { if (byUser) use((at - 30) * 10) }
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = Unit
+            })
+        }
+        use(scene.delay)
+        panel("Timing", column(words, bar), listOf("ok" to {}, "reset" to { use(0) })).window!!.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    }
+
     /** Shows what the player is doing. */
     private fun show() {
         val player = player
@@ -559,6 +781,7 @@ class MainActivity : Activity() {
         repeat.contentDescription = arrayOf("Repeat is off", "Repeats this song", "Repeats the queue")[mode]
 
         val watching = playing && paged
+        if (watching) scene.delay = getPreferences(MODE_PRIVATE).getInt(output(), 0)
         scene.playing = watching
         if (!paged) scene.sleep()
         val awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -598,11 +821,13 @@ class MainActivity : Activity() {
         heading = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(out, LinearLayout.LayoutParams(dp(48), dp(52)))
-            addView(column(headline, subline).apply { setPadding(dp(14), 0, 0, 0); setOnClickListener { if (group != null) leave() } }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(icon(R.drawable.ic_play, "Play all") { inSight().let { if (it.isNotEmpty()) play(it, 0) } }.apply { tint(MAIN) }, LinearLayout.LayoutParams(dp(52), dp(52)))
-            addView(icon(R.drawable.ic_shuffle, "Shuffle all") {
+            addView(column(headline, subline).apply { setPadding(dp(14), 0, 0, 0); setOnClickListener { if (group != null) leave() else if (tab == 0) showQueues() } }, LinearLayout.LayoutParams(0, -2, 1f))
+            starting = listOf(icon(R.drawable.ic_play, "Play all") { inSight().let { if (it.isNotEmpty()) play(it, 0) } }.apply { tint(MAIN) }, icon(R.drawable.ic_shuffle, "Shuffle all") {
                 inSight().takeIf { it.isNotEmpty() }?.let { player?.shuffleModeEnabled = true; play(it, it.indices.random()) }
-            }.apply { tint(MAIN) }, LinearLayout.LayoutParams(dp(52), dp(52)))
+            }.apply { tint(MAIN) })
+            queues = icon(R.drawable.ic_down, "Change the queue", ::showQueues).apply { tint(MAIN) }
+            dots = icon(R.drawable.ic_more, "More for this list") { if (tab == 0) moreQueue() else morePlaylists() }
+            for (button in starting + queues + dots) addView(button, LinearLayout.LayoutParams(dp(52), dp(52)))
         }
         search = EditText(this).apply {
             hint = "Search"
@@ -708,7 +933,7 @@ class MainActivity : Activity() {
             setOnClickListener { SCENES.keys.toList().let { all -> show(all[(all.indexOf(kind) + 1) % all.size]) } }
         }
         picture = button("", null) {
-            panel("Visualizer", null, SCENES.keys.map { (if (it == scene.kind) "${shown(it)} (now)" else shown(it)) to { show(it) } }, icon = R.drawable.ic_scene)
+            panel("Visualizer", null, SCENES.keys.map { (if (it == scene.kind) "${shown(it)} (now)" else shown(it)) to { show(it) } } + ("adjust the timing" to ::askTiming), icon = R.drawable.ic_scene)
         }.apply { textSize = 14f; setTextColor(DIM_TEXT) }
         show(getPreferences(MODE_PRIVATE).getString("scene", null)?.takeIf { it in SCENES } ?: "lofi")
         line = SeekLine(this).apply {
@@ -809,5 +1034,10 @@ class MainActivity : Activity() {
             "copy" to { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("asciiamp", text)) },
             "clear" to { Trouble.reports.clear(); show() },
         ))
+    }
+
+    private companion object {
+        const val BACKUP = 1
+        const val RESTORE = 2
     }
 }
