@@ -5,7 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
-import android.graphics.Typeface
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -30,8 +32,11 @@ import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ProgressBar
 import android.widget.SectionIndexer
 import android.widget.SeekBar
 import android.widget.TextView
@@ -52,10 +57,13 @@ import kotlin.math.abs
 class MainActivity : Activity() {
     private class Row(
         val title: String, val detail: String, val playing: Boolean = false,
-        val options: Options, val track: Track? = null, val open: () -> Unit,
+        val options: Options, val track: Track? = null, val cover: Track? = track,
+        val icon: Int = R.drawable.ic_song, val open: () -> Unit,
     )
 
-    private val names = listOf("queue", "folders", "albums", "artists", "songs", "lists")
+    private val names = listOf("queue", "folders", "albums", "artists", "songs", "playlists")
+    private val pictures = listOf(R.drawable.ic_queue, R.drawable.ic_folder, R.drawable.ic_album, R.drawable.ic_artist,
+        R.drawable.ic_song, R.drawable.ic_playlist)
     private var tracks = emptyList<Track>()
     private var hollow = 0
     private var tab = 4
@@ -74,11 +82,13 @@ class MainActivity : Activity() {
     private var dragging = false
     private val clock = Handler(Looper.getMainLooper())
 
-    private lateinit var tabs: List<Button>
+    private lateinit var tabs: List<LinearLayout>
     private lateinit var search: EditText
     private lateinit var searching: View
     private lateinit var heading: View
     private lateinit var headline: TextView
+    private lateinit var subline: TextView
+    private lateinit var out: View
     private lateinit var note: TextView
     private lateinit var list: ListView
     private lateinit var empty: Button
@@ -93,9 +103,11 @@ class MainActivity : Activity() {
     private lateinit var line: SeekLine
     private lateinit var titles: List<TextView>
     private lateinit var details: List<TextView>
-    private lateinit var starts: List<Button>
-    private lateinit var shuffle: Button
-    private lateinit var repeat: Button
+    private lateinit var covers: List<ImageView>
+    private lateinit var thin: ProgressBar
+    private lateinit var starts: List<ImageButton>
+    private lateinit var shuffle: ImageButton
+    private lateinit var repeat: ImageButton
 
     private val adapter = object : BaseAdapter(), SectionIndexer {
         override fun getSections(): Array<Any> = this@MainActivity.sections.map { it.first }.toTypedArray()
@@ -110,19 +122,28 @@ class MainActivity : Activity() {
             val chosen = row.track in picked
             val choosing = picked.isNotEmpty() && row.track != null
             view.setBackgroundColor(if (chosen) 0x26F3C969 else if (row.playing) 0x1A5AF78E else 0)
-            view.isActivated = chosen
-            view.getChildAt(1).apply {
+            val cover = view.getChildAt(0) as ImageView
+            if (chosen) {
+                Covers.show(cover, null, R.drawable.ic_check)
+                (cover.background as GradientDrawable).setColor(ACCENT)
+                cover.tint(BACKGROUND)
+            } else Covers.show(cover, row.cover, row.icon)
+            val words = view.getChildAt(1) as LinearLayout
+            (words.getChildAt(0) as TextView).apply {
+                text = row.title
+                contentDescription = when {
+                    choosing -> "${row.title}, ${if (chosen) "selected" else "not selected"}"
+                    row.playing -> "${row.title}, playing"
+                    else -> null
+                }
+                setTextColor(if (row.playing) MAIN else TEXT)
+            }
+            (words.getChildAt(1) as TextView).text = row.detail
+            view.getChildAt(2).apply {
                 visibility = if (row.options.isEmpty() || choosing) View.INVISIBLE else View.VISIBLE
                 contentDescription = "More for ${row.title}"
                 setOnClickListener { more(row) }
             }
-            val words = view.getChildAt(0) as LinearLayout
-            (words.getChildAt(0) as TextView).apply {
-                text = (if (chosen) "[x] " else if (choosing) "[ ] " else "") + (if (row.playing) "> " else "") + row.title
-                contentDescription = if (choosing) "${row.title}, ${if (chosen) "selected" else "not selected"}" else null
-                setTextColor(if (row.playing) ACCENT else TEXT)
-            }
-            (words.getChildAt(1) as TextView).text = row.detail
             return view
         }
     }
@@ -130,8 +151,9 @@ class MainActivity : Activity() {
     private fun rowView() = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS // or the row itself could not be tapped
-        addView(column(label(16f, TEXT), label(12f, DIM_TEXT)).apply { setPadding(dp(16), dp(10), 0, dp(10)) }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(button("...", null) {}.apply { setTextColor(DIM_TEXT); isFocusable = false }, LinearLayout.LayoutParams(dp(56), dp(56)))
+        addView(cover(), LinearLayout.LayoutParams(dp(48), dp(48)).apply { setMargins(dp(12), dp(7), dp(14), dp(7)) })
+        addView(column(label(16f, TEXT), label(13f, DIM_TEXT)), LinearLayout.LayoutParams(0, -2, 1f))
+        addView(icon(R.drawable.ic_more, null) {}.apply { tint(DIM_TEXT); isFocusable = false }, LinearLayout.LayoutParams(dp(52), dp(56)))
     }
 
     private fun more(row: Row) {
@@ -189,7 +211,7 @@ class MainActivity : Activity() {
     private fun load() {
         thread {
             val found = loadLibrary(this)
-            runOnUiThread { tracks = found.tracks; hollow = found.empty; fill() }
+            runOnUiThread { tracks = found.tracks; hollow = found.empty; fill(); show() }
         }
     }
 
@@ -247,7 +269,9 @@ class MainActivity : Activity() {
         tab = which
         group = null
         tabs.forEachIndexed { i, button -> 
-            button.setTextColor(if (i == which) ACCENT else DIM_TEXT)
+            val color = if (i == which) MAIN else DIM_TEXT
+            (button.getChildAt(0) as ImageView).tint(color)
+            (button.getChildAt(1) as TextView).setTextColor(color)
             button.foreground = if (i == which) underline() else null
             button.isSelected = i == which
         }
@@ -294,7 +318,7 @@ class MainActivity : Activity() {
             tab == 5 -> playlists.names.filter { matches(plain(it), words) }.map(::playlistRow)
             words.isNotEmpty() -> songs(tracks.filter { matches(it.plain, words) }, now)
             hollow == 0 -> songs(tracks, now)
-            else -> songs(tracks, now) + Row(if (hollow == 1) "1 empty file left out" else "$hollow empty files left out", "0 bytes: there is no sound in them", options = emptyList()) {}
+            else -> songs(tracks, now) + Row(if (hollow == 1) "1 empty file left out" else "$hollow empty files left out", "0 bytes: there is no sound in them", options = emptyList(), icon = R.drawable.ic_close) {}
         }
         val letters = if (group != null || tab == 0) emptyList() else rows.map { row ->
             plain(row.title).firstOrNull()?.takeIf { it.isLetter() }?.uppercase() ?: "#"
@@ -302,14 +326,18 @@ class MainActivity : Activity() {
         sections = letters.withIndex().filter { (i, letter) -> i == 0 || letters[i - 1] != letter }.map { it.value to it.index }
         adapter.notifyDataSetChanged()
         searching.visibility = if (group == null && tab != 0) View.VISIBLE else View.GONE
-        heading.visibility = if (group == null) View.GONE else View.VISIBLE
-        headline.text = "< ${group?.name}"
+        val whole = group == null && tab == 4 && rows.any { it.track != null }
+        heading.visibility = if (group != null || whole) View.VISIBLE else View.GONE
+        out.visibility = if (group == null) View.GONE else View.VISIBLE
+        headline.text = group?.name ?: count(rows.count { it.track != null })
+        subline.visibility = if (group == null) View.GONE else View.VISIBLE
+        subline.text = count(rows.size)
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         empty.text = when {
             !mayRead(this) -> "asciiamp needs to see your music.\n\n[ allow ]"
             tab == 0 -> "The queue is empty.\nTap a song to start."
             words.isNotEmpty() -> "Nothing found for \"$words\"."
-            tab == 5 && group == null -> "No playlists yet.\nTap ... beside a song to start one."
+            tab == 5 && group == null -> "No playlists yet.\nTap the three dots beside a song to start one."
             group != null -> "This playlist is empty."
             else -> "No music found on this phone."
         }
@@ -350,7 +378,8 @@ class MainActivity : Activity() {
     }
 
     private fun groups(from: List<Group>) = from.map {
-        Row(it.name, it.detail, options = listOf("play" to { play(it.tracks, 0) }) + adding(it.tracks)) {
+        Row(it.name, it.detail, options = listOf("play" to { play(it.tracks, 0) }) + adding(it.tracks),
+            cover = if (tab == 1) null else it.tracks[0], icon = pictures[tab]) {
             enter(it)
         }
     }
@@ -379,7 +408,7 @@ class MainActivity : Activity() {
                 Unit
             },
         )
-        return Row(name, about.detail, options = options) {
+        return Row(name, about.detail, options = options, cover = about.tracks.firstOrNull(), icon = R.drawable.ic_playlist) {
             enter(about, name)
         }
     }
@@ -398,14 +427,13 @@ class MainActivity : Activity() {
         }
         val names = playlists.names
         if (names.isEmpty()) return askName("New playlist", "", ::add)
-        panel("Add to playlist", null, listOf("+ new playlist" to { askName("New playlist", "", ::add) }) + names.map { it to { add(it) } })
+        panel("Add to playlist", null, listOf("+ new playlist" to { askName("New playlist", "", ::add) }) + names.map { it to { add(it) } }, icon = R.drawable.ic_playlist)
     }
 
     private fun askName(title: String, old: String, then: (String) -> Unit) {
         val field = EditText(this).apply {
             setText(old)
-            hint = "name"
-            typeface = Typeface.MONOSPACE
+            hint = "Name"
             setTextColor(TEXT)
             setHintTextColor(DIM_TEXT)
             background = framed(BACKGROUND, BORDER)
@@ -502,7 +530,7 @@ class MainActivity : Activity() {
 
     private fun show(kind: String) {
         scene.kind = kind
-        picture.text = "[ $kind ]"
+        picture.text = shown(kind)
         picture.contentDescription = "Visualizer: $kind. Choose another."
         getPreferences(MODE_PRIVATE).edit().putString("scene", kind).apply()
     }
@@ -517,15 +545,17 @@ class MainActivity : Activity() {
         for (title in titles) title.text = about?.title ?: "Nothing is playing"
         for (detail in details) detail.text = about?.artist ?: ""
         for (button in starts) {
-            button.text = if (playing) "||" else "|>"
+            button.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
             button.contentDescription = if (playing) "Pause" else "Play"
         }
+        val track = tracks.find { "${it.id}" == player?.currentMediaItem?.mediaId }
+        for (cover in covers) if (cover.tag != track?.id || cover.drawable == null) Covers.show(cover, track, R.drawable.ic_song)
         val mixed = player?.shuffleModeEnabled == true
-        shuffle.setTextColor(if (mixed) ACCENT else DIM_TEXT)
+        shuffle.tint(if (mixed) MAIN else DIM_TEXT)
         shuffle.contentDescription = if (mixed) "Shuffle is on" else "Shuffle is off"
         val mode = player?.repeatMode ?: Player.REPEAT_MODE_OFF
-        repeat.setTextColor(if (mode == Player.REPEAT_MODE_OFF) DIM_TEXT else ACCENT)
-        repeat.text = if (mode == Player.REPEAT_MODE_ONE) "rep1" else "rep"
+        repeat.tint(if (mode == Player.REPEAT_MODE_OFF) DIM_TEXT else MAIN)
+        repeat.setImageResource(if (mode == Player.REPEAT_MODE_ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat)
         repeat.contentDescription = arrayOf("Repeat is off", "Repeats this song", "Repeats the queue")[mode]
 
         val watching = playing && paged
@@ -542,43 +572,52 @@ class MainActivity : Activity() {
         if (!dragging) {
             line.max = (player.duration.coerceAtLeast(0) / 1000).toInt()
             line.progress = (player.currentPosition / 1000).toInt()
+            thin.max = line.max
+            thin.progress = line.progress
         }
-        if (scene.playing) clock.postDelayed(::tick, 500)
+        if (player.isPlaying) clock.postDelayed(::tick, 500)
     }
 
     // --------------------------------------------------------------- looks
 
     private fun build(): View {
-        tabs = names.mapIndexed { i, name -> button(name, name) { choose(i) }.apply { textSize = 13f } }
-        headline = label(16f, MAIN).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), 0, 0, 0)
-            background = touchable(null)
-            setOnClickListener { leave() }
+        tabs = names.mapIndexed { i, name ->
+            column().apply {
+                gravity = Gravity.CENTER
+                contentDescription = name
+                background = touchable(null)
+                addView(ImageView(context).apply { setImageResource(pictures[i]) }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                addView(label(11f, DIM_TEXT).apply { text = shown(name); setPadding(0, dp(3), 0, 0) }, LinearLayout.LayoutParams(-2, -2))
+                setOnClickListener { choose(i) }
+            }
         }
+        headline = label(17f, TEXT)
+        subline = label(12f, DIM_TEXT)
+        out = icon(R.drawable.ic_back, "Back to the list") { leave() }
+        fun inSight() = rows.mapNotNull { it.track }
         heading = LinearLayout(this).apply {
-            setBackgroundColor(RAISED)
-            addView(headline, LinearLayout.LayoutParams(0, dp(48), 1f))
-            addView(button("|>", "Play all") { group?.let { if (it.tracks.isNotEmpty()) play(it.tracks, 0) } }, LinearLayout.LayoutParams(dp(56), dp(48)))
-            addView(button("mix", "Shuffle all") {
-                group?.tracks?.takeIf { it.isNotEmpty() }?.let { player?.shuffleModeEnabled = true; play(it, it.indices.random()) }
-            }, LinearLayout.LayoutParams(dp(64), dp(48)))
+            gravity = Gravity.CENTER_VERTICAL
+            addView(out, LinearLayout.LayoutParams(dp(48), dp(52)))
+            addView(column(headline, subline).apply { setPadding(dp(14), 0, 0, 0); setOnClickListener { if (group != null) leave() } }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_play, "Play all") { inSight().let { if (it.isNotEmpty()) play(it, 0) } }.apply { tint(MAIN) }, LinearLayout.LayoutParams(dp(52), dp(52)))
+            addView(icon(R.drawable.ic_shuffle, "Shuffle all") {
+                inSight().takeIf { it.isNotEmpty() }?.let { player?.shuffleModeEnabled = true; play(it, it.indices.random()) }
+            }.apply { tint(MAIN) }, LinearLayout.LayoutParams(dp(52), dp(52)))
         }
         search = EditText(this).apply {
-            hint = "search"
+            hint = "Search"
             contentDescription = "Search"
             textSize = 16f
-            typeface = Typeface.MONOSPACE
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             background = null
             setTextColor(TEXT)
             setHintTextColor(DIM_TEXT)
-            setPadding(dp(16), 0, 0, 0)
+            setPadding(dp(12), 0, 0, 0)
             setOnEditorActionListener { _, _, _ -> hideKeyboard(); true }
         }
-        val clear = button("x", "Clear the search") { search.text.clear() }.apply { visibility = View.INVISIBLE }
+        val clear = icon(R.drawable.ic_close, "Clear the search") { search.text.clear() }.apply { visibility = View.INVISIBLE }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = Unit
@@ -588,10 +627,15 @@ class MainActivity : Activity() {
                 list.setSelection(0)
             }
         })
-        searching = LinearLayout(this).apply {
-            setBackgroundColor(RAISED)
-            addView(search, LinearLayout.LayoutParams(0, dp(48), 1f))
-            addView(clear, LinearLayout.LayoutParams(dp(56), dp(48)))
+        searching = FrameLayout(this).apply {
+            setPadding(dp(12), dp(8), dp(12), dp(4))
+            addView(LinearLayout(context).apply {
+                background = framed(RAISED, 0)
+                gravity = Gravity.CENTER_VERTICAL
+                addView(ImageView(context).apply { setImageResource(R.drawable.ic_search); tint(DIM_TEXT) }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(14) })
+                addView(search, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(clear, LinearLayout.LayoutParams(dp(48), dp(48)))
+            })
         }
         list = ListView(this).apply {
             adapter = this@MainActivity.adapter
@@ -615,34 +659,45 @@ class MainActivity : Activity() {
             }
         }
         empty = button("", null) { if (!mayRead(this)) allow() }
-        trouble = button("some songs did not play  [ why? ]", null) { explain() }.apply { textSize = 13f; setTextColor(ACCENT) }
+        trouble = button("Some songs did not play. See why?", null) { explain() }.apply { textSize = 13f; setTextColor(ACCENT) }
         amount = label(14f, ACCENT).apply { gravity = Gravity.CENTER_VERTICAL; accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         picking = LinearLayout(this).apply {
             background = framed(RAISED, ACCENT)
             visibility = View.GONE
             fun add(view: View, wide: Int) = addView(view, LinearLayout.LayoutParams(dp(wide), dp(52)))
-            add(button("x", "Stop selecting", ::unpick), 44)
+            add(icon(R.drawable.ic_close, "Stop selecting", ::unpick), 44)
             addView(amount, LinearLayout.LayoutParams(0, dp(52), 1f))
-            add(button("all", "Select all", ::pickAll).apply { textSize = 14f }, 44)
-            add(button("add to playlist", null) { choosePlaylist(picked.toList(), ::unpick) }.apply { textSize = 13f }, 128)
-            add(button("...", "More for the selected songs", ::morePicked), 44)
+            add(button("All", "Select all", ::pickAll).apply { textSize = 14f }, 44)
+            add(button("Add to playlist", null) { choosePlaylist(picked.toList(), ::unpick) }.apply { textSize = 13f }, 128)
+            add(icon(R.drawable.ic_more, "More for the selected songs", ::morePicked), 44)
         }
-        titles = listOf(label(15f, ACCENT), label(20f, ACCENT).apply { gravity = Gravity.CENTER })
-        details = listOf(label(12f, TEXT), label(14f, TEXT).apply { gravity = Gravity.CENTER })
-        starts = List(2) { button("|>", "Play") { player?.let { if (it.isPlaying) it.pause() else start(it) } } }
-        small = LinearLayout(this).apply {
-            background = framed(RAISED, BORDER)
+        titles = listOf(label(15f, TEXT), label(20f, TEXT))
+        details = listOf(label(12f, DIM_TEXT), label(14f, DIM_TEXT))
+        covers = List(2) { cover() }
+        thin = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            progressTintList = ColorStateList.valueOf(MAIN)
+            progressBackgroundTintList = ColorStateList.valueOf(BORDER)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        starts = List(2) { icon(R.drawable.ic_play, "Play") { player?.let { if (it.isPlaying) it.pause() else start(it) } } }
+        val strip = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
+            addView(covers[0], LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(8) })
             addView(column(titles[0], details[0]).apply {
-                setPadding(dp(16), dp(10), 0, dp(10))
+                setPadding(dp(12), dp(10), 0, dp(10))
                 contentDescription = "Open the player"
                 background = touchable(null)
                 setOnClickListener { hideKeyboard(); turn(true) }
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(starts[0], LinearLayout.LayoutParams(dp(56), dp(56)))
-            addView(button(">|", "Next") { player?.seekToNext() }, LinearLayout.LayoutParams(dp(56), dp(56)))
+            addView(starts[0], LinearLayout.LayoutParams(dp(52), dp(56)))
+            addView(icon(R.drawable.ic_next, "Next") { player?.seekToNext() }, LinearLayout.LayoutParams(dp(52), dp(56)))
         }
-        lists = column(bar(tabs, 48), searching, heading).apply {
+        small = column(strip).apply {
+            background = framed(RAISED, BORDER)
+            clipToOutline = true
+            addView(thin, LinearLayout.LayoutParams(-1, dp(3)))
+        }
+        lists = column(bar(tabs, 58), searching, heading).apply {
             addView(FrameLayout(this@MainActivity).apply { addView(list); addView(empty) }, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(trouble, LinearLayout.LayoutParams(-1, dp(48)))
             addView(picking, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(6), dp(4), dp(6), 0) })
@@ -653,8 +708,8 @@ class MainActivity : Activity() {
             setOnClickListener { SCENES.keys.toList().let { all -> show(all[(all.indexOf(kind) + 1) % all.size]) } }
         }
         picture = button("", null) {
-            panel("Visualizer", null, SCENES.keys.map { (if (it == scene.kind) "> $it" else it) to { show(it) } })
-        }.apply { textSize = 13f; setTextColor(DIM_TEXT) }
+            panel("Visualizer", null, SCENES.keys.map { (if (it == scene.kind) "${shown(it)} (now)" else shown(it)) to { show(it) } }, icon = R.drawable.ic_scene)
+        }.apply { textSize = 14f; setTextColor(DIM_TEXT) }
         show(getPreferences(MODE_PRIVATE).getString("scene", null)?.takeIf { it in SCENES } ?: "lofi")
         line = SeekLine(this).apply {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -665,36 +720,50 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(bar: SeekBar) { dragging = false; player?.seekTo(bar.progress * 1000L) }
             })
         }
-        shuffle = button("mix", null) { player?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
-        repeat = button("rep", null) {
+        shuffle = icon(R.drawable.ic_shuffle, null) { player?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
+        repeat = icon(R.drawable.ic_repeat, null) {
             player?.let { it.repeatMode = when (it.repeatMode) {
                 Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
                 Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                 else -> Player.REPEAT_MODE_OFF
             } }
         }
-        val keys = listOf(shuffle, button("|<", "Previous") { player?.seekToPrevious() }, starts[1],
-            button(">|", "Next") { player?.seekToNext() }, repeat)
-        for (key in keys.subList(1, 4)) key.textSize = 22f
-        starts[1].background = touchable(framed(RAISED, MAIN))
+        val keys = listOf(shuffle, icon(R.drawable.ic_previous, "Previous") { player?.seekToPrevious() }, starts[1],
+            icon(R.drawable.ic_next, "Next") { player?.seekToNext() }, repeat)
+        for (key in keys.slice(listOf(1, 3))) { key.scaleType = ImageView.ScaleType.FIT_CENTER; key.setPadding(0, dp(14), 0, dp(14)) }
+        starts[1].apply {
+            background = RippleDrawable(ColorStateList.valueOf(0x55000000), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(MAIN) }, null)
+            tint(BACKGROUND)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(17), dp(17), dp(17), dp(17))
+        }
+        val controls = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            for (key in keys) addView(key, if (key === starts[1]) LinearLayout.LayoutParams(dp(68), dp(68)) else LinearLayout.LayoutParams(0, dp(60), 1f))
+        }
+        val about = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(covers[1], LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(14) })
+            addView(column(titles[1], details[1]), LinearLayout.LayoutParams(0, -2, 1f))
+        }
         page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setBackgroundColor(BACKGROUND)
             isClickable = true // so that nothing below it can be touched
             addView(LinearLayout(this@MainActivity).apply {
-                addView(button("v", "Close the player") { turn(false) }, LinearLayout.LayoutParams(dp(56), dp(48)))
+                addView(icon(R.drawable.ic_down, "Close the player") { turn(false) }, LinearLayout.LayoutParams(dp(56), dp(48)))
                 addView(picture, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(button("...", "More for this song") {
+                addView(icon(R.drawable.ic_more, "More for this song") {
                     val id = player?.currentMediaItem?.mediaId
                     tracks.find { "${it.id}" == id }?.let { panel(it.title, null, listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it)) }
                 }, LinearLayout.LayoutParams(dp(56), dp(48)))
             })
             addView(scene, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(titles[1])
-            addView(details[1])
+            addView(about)
             addView(line, LinearLayout.LayoutParams(-1, dp(48)))
-            addView(bar(keys, 60), LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(4), 0, dp(4), dp(10)) })
+            addView(controls, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(8), 0, dp(8), dp(14)) })
         }
         note = label(13f, TEXT).apply {
             background = framed(RAISED, MAIN)

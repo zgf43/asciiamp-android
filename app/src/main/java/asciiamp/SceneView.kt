@@ -132,34 +132,38 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
     }
 }
 
-/** 01:23 [#####>-----] 04:56, in seconds. Everything but the looks is an ordinary SeekBar. */
+/** The place in the song, with the times beside it. Everything but the looks is an ordinary SeekBar. */
 class SeekLine(context: Context) : SeekBar(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.MONOSPACE
-        textSize = 14 * resources.displayMetrics.density
-        color = MAIN
+        textSize = 13 * resources.displayMetrics.scaledDensity
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = context.dp(4).toFloat()
     }
-    private val letter = paint.measureText("M")
 
     init {
         contentDescription = "Place in the song"
         background = null
         thumb = null
-        val side = (9 * letter).toInt()
+        val side = (paint.measureText("0:00:00") + context.dp(18)).toInt()
         setPadding(side, 0, side, 0)
     }
 
     override fun onDraw(canvas: Canvas) {
-        val room = ((width - paddingLeft - paddingRight) / letter).toInt()
-        if (room < 1) return
-        val done = (progress.toLong() * (room - 1) / maxOf(1, max)).toInt()
-        val y = height / 2 + paint.textSize / 3
-        canvas.drawText("[" + "#".repeat(done) + ">" + "-".repeat(room - 1 - done) + "]", paddingLeft - letter, y, paint)
-        val now = clock(progress)
-        canvas.drawText(now, paddingLeft - (now.length + 1.5f) * letter, y, paint)
-        canvas.drawText(clock(max), width - paddingRight + 1.5f * letter, y, paint)
+        val left = paddingLeft.toFloat()
+        val right = (width - paddingRight).toFloat()
+        val middle = height / 2f
+        val now = left + (right - left) * progress / maxOf(1, max)
+        paint.color = BORDER
+        canvas.drawLine(left, middle, right, middle, paint)
+        paint.color = MAIN
+        canvas.drawLine(left, middle, now, middle, paint)
+        canvas.drawCircle(now, middle, context.dp(if (isPressed) 10 else 7).toFloat(), paint)
+        paint.color = DIM_TEXT
+        val base = middle + paint.textSize * 0.36f
+        canvas.drawText(clock(progress), left - context.dp(12) - paint.measureText(clock(progress)), base, paint)
+        canvas.drawText(clock(max), right + context.dp(12), base, paint)
     }
 }
 
-fun clock(seconds: Int) = if (seconds < 3600) "%02d:%02d".format(seconds / 60, seconds % 60)
+fun clock(seconds: Int) = if (seconds < 3600) "%d:%02d".format(seconds / 60, seconds % 60)
 else "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)

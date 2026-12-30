@@ -3,7 +3,6 @@ package io.github.zgf43.asciiamp
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -14,6 +13,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -28,11 +29,13 @@ const val ACCENT = 0xFFF3C969.toInt()
 
 typealias Options = List<Pair<String, () -> Unit>>
 
+/** How a word of the app itself is written on the screen; names of the user stay as they are. */
+fun shown(words: String) = words.replaceFirstChar { it.uppercase() }
+
 fun Context.dp(size: Int) = (size * resources.displayMetrics.density).toInt()
 
 fun Context.label(size: Float, color: Int) = TextView(this).apply {
     textSize = size
-    typeface = Typeface.MONOSPACE
     isSingleLine = true
     ellipsize = TextUtils.TruncateAt.END
     setTextColor(color)
@@ -42,7 +45,6 @@ fun Context.button(words: String, spoken: String?, act: () -> Unit) = Button(thi
     text = words
     textSize = 16f
     contentDescription = spoken
-    typeface = Typeface.MONOSPACE
     gravity = Gravity.CENTER
     isClickable = true
     isFocusable = true
@@ -50,6 +52,32 @@ fun Context.button(words: String, spoken: String?, act: () -> Unit) = Button(thi
     background = touchable(null)
     setOnClickListener { act() }
 }
+
+fun ImageView.tint(color: Int) { imageTintList = ColorStateList.valueOf(color) }
+
+fun Context.icon(picture: Int, spoken: String?, act: () -> Unit) = ImageButton(this).apply {
+    setImageResource(picture)
+    scaleType = ImageView.ScaleType.CENTER
+    contentDescription = spoken
+    tint(TEXT)
+    background = RippleDrawable(ColorStateList.valueOf(0x335AF78E), null, null) // glows round the finger
+    setOnClickListener { act() }
+}
+
+fun Context.cover() = ImageView(this).apply {
+    background = framed(RAISED, 0)
+    clipToOutline = true
+    scaleType = ImageView.ScaleType.CENTER_CROP
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+}
+
+private val MENU_ICONS = mapOf(
+    "play" to R.drawable.ic_play, "play next" to R.drawable.ic_queue, "add to queue" to R.drawable.ic_add,
+    "add to playlist" to R.drawable.ic_playlist, "+ new playlist" to R.drawable.ic_add, "go to album" to R.drawable.ic_album,
+    "go to artist" to R.drawable.ic_artist, "select several" to R.drawable.ic_check, "rename" to R.drawable.ic_edit,
+    "delete playlist" to R.drawable.ic_delete, "yes, delete it" to R.drawable.ic_delete, "cancel" to R.drawable.ic_close,
+    "ok" to R.drawable.ic_check, "remove from queue" to R.drawable.ic_close, "remove from playlist" to R.drawable.ic_close,
+)
 
 fun Context.column(vararg views: View) = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
@@ -65,8 +93,8 @@ fun touchable(under: Drawable?): Drawable = RippleDrawable(ColorStateList.valueO
 
 fun Context.framed(fill: Int, line: Int) = GradientDrawable().apply {
     setColor(fill)
-    setStroke(dp(1), line)
-    cornerRadius = dp(6).toFloat()
+    if (line != 0) setStroke(dp(1), line)
+    cornerRadius = dp(12).toFloat()
 }
 
 /** A line below whatever is selected. */
@@ -77,17 +105,22 @@ fun Context.underline() = LayerDrawable(arrayOf(ColorDrawable(ACCENT))).apply {
 }
 
 /** A framed panel at the bottom, near the thumb; in the middle if there is something to type. */
-fun Context.panel(title: String, body: View?, options: Options, typing: Boolean = false): Dialog {
+fun Context.panel(title: String, body: View?, options: Options, typing: Boolean = false, icon: Int = 0): Dialog {
     val dialog = Dialog(this, R.style.Panel)
-    val all = column(label(15f, ACCENT).apply { text = title; setPadding(dp(20), dp(16), dp(20), dp(10)) })
+    val all = column(label(17f, ACCENT).apply { text = title; setPadding(dp(20), dp(16), dp(20), dp(10)) })
     if (body != null) all.addView(body)
     for ((words, act) in options) {
-        all.addView(button(words, null) { dialog.dismiss(); act() }.apply {
+        all.addView(button(if (words in MENU_ICONS) shown(words) else words, null) { dialog.dismiss(); act() }.apply {
             gravity = Gravity.CENTER_VERTICAL
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(TEXT)
             setPadding(dp(20), 0, dp(20), 0)
+            val picture = MENU_ICONS[words] ?: icon
+            if (picture != 0) {
+                compoundDrawablePadding = dp(20)
+                setCompoundDrawablesRelative(getDrawable(picture)!!.mutate().apply { setTint(MAIN); setBounds(0, 0, dp(22), dp(22)) }, null, null, null)
+            }
         }, LinearLayout.LayoutParams(-1, dp(52)))
     }
     dialog.setContentView(ScrollView(this).apply {

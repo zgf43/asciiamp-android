@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore.Audio.Media
 import androidx.media3.common.MediaItem
@@ -78,7 +79,7 @@ fun loadLibrary(context: Context): Library {
 
 /** Looks at the file itself, because the phone's list can be out of date. */
 private fun isEmpty(context: Context, id: Long) = runCatching {
-    context.contentResolver.openFileDescriptor(ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, id), "r")!!.use { it.statSize == 0L }
+    context.contentResolver.openFileDescriptor(songUri(id), "r")!!.use { it.statSize == 0L }
 }.getOrDefault(false)
 
 fun Track.toItem(): MediaItem = MediaItem.Builder().setMediaId("$id")
@@ -87,4 +88,6 @@ fun Track.toItem(): MediaItem = MediaItem.Builder().setMediaId("$id")
 
 /** Adds where the sound is. That gets lost on the way to the service, and only music may be opened there. */
 fun MediaItem.playable(): MediaItem =
-    buildUpon().setUri(ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, mediaId.toLongOrNull() ?: -1)).build()
+    buildUpon().setUri(songUri(mediaId.toLongOrNull() ?: -1)).build()
+
+fun songUri(id: Long): Uri = ContentUris.withAppendedId(Media.EXTERNAL_CONTENT_URI, id)

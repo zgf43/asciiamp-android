@@ -8,6 +8,8 @@ import android.content.pm.ProviderInfo
 import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -17,6 +19,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.HeaderViewListAdapter
+import android.widget.ImageView
 import android.widget.ListView
 import android.widget.SectionIndexer
 import android.widget.TextView
@@ -26,6 +29,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSessionService
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -80,6 +84,7 @@ class PlayerTest {
 
     @Before fun open() {
         Trouble.reports.clear()
+        Covers.read = { _, id -> if (id > 2) throw FileNotFoundException() else picture() } // only one album has a cover
         Robolectric.buildContentProvider(Songs::class.java).create(ProviderInfo().apply { authority = "media" })
         shadowOf(app).grantPermissions(MUSIC_PERMISSION)
         val name = ComponentName(app, PlayerService::class.java)
@@ -89,6 +94,14 @@ class PlayerTest {
         controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         player = service.get().sessions.single().player
         settle { list().count == 5 && controller.get().player != null }
+    }
+
+    private fun picture() = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888).also {
+        Canvas(it).apply {
+            drawColor(0xFF27345C.toInt())
+            drawCircle(140f, 60f, 34f, Paint().apply { color = 0xFFF3C969.toInt() })
+            drawRect(0f, 140f, 200f, 200f, Paint().apply { color = 0xFF7A3E68.toInt() })
+        }
     }
 
     @After fun close() { controller.pause().stop().destroy(); service.destroy() }
@@ -107,7 +120,7 @@ class PlayerTest {
     private fun list() = all().filterIsInstance<ListView>().single()
 
     private fun tap(name: String) {
-        all().first { it.isShown && it.hasOnClickListeners() && (it.contentDescription ?: (it as? TextView)?.text)?.toString() == name }
+        all().first { it.isShown && it.hasOnClickListeners() && (it.contentDescription ?: (it as? TextView)?.text)?.toString().equals(name, true) }
             .performClick()
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -119,8 +132,11 @@ class PlayerTest {
 
     private fun shows(words: String) = all().any { it.isShown && (it as? TextView)?.text?.contains(words) == true }
 
+    private fun reads(words: String) = all().any { it.isShown && (it as? TextView)?.text?.toString().equals(words, true) }
+
     private fun titles(): List<String> = List(list().count) {
-        (((list().adapter.getView(it, null, list()) as ViewGroup).getChildAt(0) as ViewGroup).getChildAt(0) as TextView).text.toString()
+        (((list().adapter.getView(it, null, list()) as ViewGroup).getChildAt(1) as ViewGroup).getChildAt(0) as TextView)
+            .run { contentDescription ?: text }.toString()
     }
 
     private fun picture(name: String, screen: View = this.screen) {
@@ -133,6 +149,8 @@ class PlayerTest {
 
     @Test fun findsMusicAndPutsItInOrder() {
         assertEquals(listOf("carrier Tone", "Escape Sequence", "found.ogg", "Neon Backspace", "1 empty file left out"), titles())
+        val covers = { all(list()).filterIsInstance<ImageView>().mapNotNull { it.drawable as? BitmapDrawable } }
+        settle { covers().size == 2 } // the others get a tile
         picture("songs")
         tap("folders")
         assertEquals(listOf("Dial-up", "Download", "Night Shift"), titles())
@@ -156,7 +174,7 @@ class PlayerTest {
         assertTrue(player.playWhenReady)
         assertEquals("content://media/external/audio/media/1", "${player.currentMediaItem!!.localConfiguration!!.uri}")
         tap("queue")
-        assertEquals(listOf("Escape Sequence", "> Neon Backspace"), titles())
+        assertEquals(listOf("Escape Sequence", "Neon Backspace, playing"), titles())
         picture("queue")
     }
 
@@ -243,7 +261,7 @@ class PlayerTest {
         Heard.write(sound, 0, 44100, 1, C.ENCODING_PCM_16BIT)
         Heard.playing(true)
         for (name in SCENES.keys) {
-            assertTrue(shows("[ $name ]"))
+            assertTrue(reads(name))
             for (frame in 750 until 890) { Heard.at(frame * 1_000_000L / 30); scene.listen(1 / 30f) }
             picture("player-$name")
             scene.performClick() // on to the next, and at the end back to the first
@@ -279,7 +297,7 @@ class PlayerTest {
         assertTrue("silent at $now", heard.any { abs(it) > 0.01f })
         assertTrue((-2..2).any { off -> heard.indices.all { abs(song[end - 2000 + it + off] - heard[it]) < 1e-3f } })
         assertTrue(Trouble.text(), "ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED" in Trouble.text())
-        settle { shows("why?") }
+        settle { shows("See why?") }
         picture("trouble")
         Trouble.reports.clear()
         good.delete()
@@ -300,7 +318,7 @@ class PlayerTest {
 
     /** Open the menu of a row, then choose. */
     private fun hold(row: Int, choice: String) {
-        (list().adapter.getView(row, null, list()) as ViewGroup).getChildAt(1).performClick()
+        (list().adapter.getView(row, null, list()) as ViewGroup).getChildAt(2).performClick()
         choose(choice)
     }
 
@@ -311,7 +329,7 @@ class PlayerTest {
 
     @Test fun picksSeveralSongsForAPlaylist() {
         pressLong(0)
-        assertEquals(listOf("[x] carrier Tone", "[ ] Escape Sequence", "[ ] found.ogg", "[ ] Neon Backspace", "1 empty file left out"), titles())
+        assertEquals(listOf("carrier Tone, selected", "Escape Sequence, not selected", "found.ogg, not selected", "Neon Backspace, not selected", "1 empty file left out"), titles())
         tapRow(3)
         tapRow(2)
         tapRow(2) // and off again
@@ -326,7 +344,7 @@ class PlayerTest {
         assertFalse(shows("selected"))
         assertEquals(listOf("a.flac", "02.mp3", "01.mp3"), Playlists(File(app.filesDir, "playlists.json"))["Trip"].map { it.substringAfterLast('/') })
 
-        tap("lists")
+        tap("playlists")
         back() // clears the search
         tapRow(0)
         pressLong(0)
@@ -343,7 +361,7 @@ class PlayerTest {
         hold(0, "select several")
         back()
         assertFalse(shows("selected"))
-        assertTrue(shows("< Night Shift")) // back only stopped the picking
+        assertTrue(reads("Night Shift")) // back only stopped the picking
         pressLong(1)
         tap("More for the selected songs")
         choose("add to queue")
@@ -354,7 +372,7 @@ class PlayerTest {
 
     private fun choose(choice: String) {
         shadowOf(Looper.getMainLooper()).idle()
-        panel().first { it is TextView && it.text.toString() == choice }.performClick()
+        panel().first { it is TextView && it.text.toString().equals(choice, true) }.performClick()
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -407,7 +425,7 @@ class PlayerTest {
         picture("menu", ShadowDialog.getLatestDialog()!!.window!!.decorView)
         choose("go to album")
         assertEquals(listOf("Escape Sequence", "Neon Backspace"), titles())
-        assertTrue(shows("< Night Shift"))
+        assertTrue(reads("Night Shift"))
         picture("album")
         tap("Play all")
         // These songs hold no music, so the player gives up on both and stays at the second.
@@ -418,7 +436,7 @@ class PlayerTest {
         tap("More for this song")
         choose("go to artist")
         repeat(50) { pass() }
-        assertTrue(shows("< The Carriage Returns") && list().isShown)
+        assertTrue(reads("The Carriage Returns") && list().isShown)
         back()
         assertEquals(3, list().count)
     }
@@ -434,7 +452,7 @@ class PlayerTest {
     }
 
     @Test fun makesChangesAndDeletesPlaylists() {
-        tap("lists")
+        tap("playlists")
         assertTrue(shows("No playlists yet"))
         tap("songs")
         hold(3, "add to playlist")
@@ -447,7 +465,7 @@ class PlayerTest {
         hold(1, "add to playlist")
         choose("+ new playlist")
         answer("Album")
-        tap("lists")
+        tap("playlists")
         assertEquals(listOf("Album", "Late night"), titles())
         picture("lists")
         tapRow(1)
