@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.zgf43.asciiamp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.0.0"
+        versionCode = 14
+        versionName = "1.1.0"
     }
     if (signing != null) {
         val key = signingConfigs.create("published") {

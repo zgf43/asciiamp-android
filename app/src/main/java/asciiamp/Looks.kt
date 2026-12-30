@@ -19,14 +19,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-const val BACKGROUND = 0xFF0B0F0C.toInt()
-const val RAISED = 0xFF141B16.toInt()
-const val BORDER = 0xFF2F4637.toInt()
-const val TEXT = 0xFFD5E5D9.toInt()
-const val DIM_TEXT = 0xFF7C8C80.toInt()
-const val MAIN = 0xFF5AF78E.toInt()
-const val ACCENT = 0xFFF3C969.toInt()
-
 typealias Options = List<Pair<String, () -> Unit>>
 
 /** How a word of the app itself is written on the screen; names of the user stay as they are. */
@@ -60,7 +52,7 @@ fun Context.icon(picture: Int, spoken: String?, act: () -> Unit) = ImageButton(t
     scaleType = ImageView.ScaleType.CENTER
     contentDescription = spoken
     tint(TEXT)
-    background = RippleDrawable(ColorStateList.valueOf(0x335AF78E), null, null) // glows round the finger
+    background = RippleDrawable(ColorStateList.valueOf(veil(MAIN, 0x33)), null, null) // glows round the finger
     setOnClickListener { act() }
 }
 
@@ -76,7 +68,8 @@ private val MENU_ICONS = mapOf(
     "play in new queue" to R.drawable.ic_queue, "+ new queue" to R.drawable.ic_add, "rename queue" to R.drawable.ic_edit,
     "delete queue" to R.drawable.ic_delete, "to the top" to R.drawable.ic_move, "up" to R.drawable.ic_move, "down" to R.drawable.ic_move,
     "to the bottom" to R.drawable.ic_move, "back up playlists" to R.drawable.ic_playlist, "restore a backup" to R.drawable.ic_folder,
-    "adjust the timing" to R.drawable.ic_edit, "reset" to R.drawable.ic_close,
+    "adjust the timing" to R.drawable.ic_edit, "change the colors" to R.drawable.ic_colors,
+    "original colors" to R.drawable.ic_close, "original color" to R.drawable.ic_close, "reset" to R.drawable.ic_close,
     "add to playlist" to R.drawable.ic_playlist, "+ new playlist" to R.drawable.ic_add, "go to album" to R.drawable.ic_album,
     "go to artist" to R.drawable.ic_artist, "select several" to R.drawable.ic_check, "rename" to R.drawable.ic_edit,
     "delete playlist" to R.drawable.ic_delete, "yes, delete it" to R.drawable.ic_delete, "cancel" to R.drawable.ic_close,
@@ -92,12 +85,12 @@ fun Context.bar(views: List<View>, high: Int) = LinearLayout(this).apply {
     for (view in views) addView(view, LinearLayout.LayoutParams(0, dp(high), 1f))
 }
 
-/** [under], with a green glow where it is touched. */
-fun touchable(under: Drawable?): Drawable = RippleDrawable(ColorStateList.valueOf(0x335AF78E), under, ColorDrawable(-1))
+/** [under], with a glow where it is touched. */
+fun touchable(under: Drawable?): Drawable = RippleDrawable(ColorStateList.valueOf(veil(MAIN, 0x33)), under, ColorDrawable(-1))
 
-fun Context.framed(fill: Int, line: Int) = GradientDrawable().apply {
+fun Context.framed(fill: Int, line: Int, wide: Int = 1) = GradientDrawable().apply {
     setColor(fill)
-    if (line != 0) setStroke(dp(1), line)
+    if (line != 0) setStroke(dp(wide), line)
     cornerRadius = dp(12).toFloat()
 }
 
@@ -111,10 +104,21 @@ fun Context.underline() = LayerDrawable(arrayOf(ColorDrawable(ACCENT))).apply {
 /** A framed panel at the bottom, near the thumb; in the middle if there is something to type. */
 fun Context.panel(title: String, body: View?, options: Options, typing: Boolean = false, icon: Int = 0): Dialog {
     val dialog = Dialog(this, R.style.Panel)
+    dialog.fill(title, body, options, icon)
+    dialog.window!!.apply {
+        setGravity(if (typing) Gravity.CENTER else Gravity.BOTTOM)
+        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+    dialog.show()
+    return dialog
+}
+
+/** What is in a panel. With [stay] the options do not close it. */
+fun Dialog.fill(title: String, body: View?, options: Options, icon: Int = 0, stay: Boolean = false) = with(context) {
     val all = column(label(17f, ACCENT).apply { text = title; setPadding(dp(20), dp(16), dp(20), dp(10)) })
     if (body != null) all.addView(body)
     for ((words, act) in options) {
-        all.addView(button(if (words in MENU_ICONS) shown(words) else words, null) { dialog.dismiss(); act() }.apply {
+        all.addView(button(if (words in MENU_ICONS) shown(words) else words, null) { if (!stay) dismiss(); act() }.apply {
             gravity = Gravity.CENTER_VERTICAL
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
@@ -127,16 +131,10 @@ fun Context.panel(title: String, body: View?, options: Options, typing: Boolean 
             }
         }, LinearLayout.LayoutParams(-1, dp(52)))
     }
-    dialog.setContentView(ScrollView(this).apply {
+    setContentView(ScrollView(this).apply {
         background = framed(RAISED, MAIN)
         setPadding(dp(1), dp(1), dp(1), dp(8))
         clipToOutline = true
         addView(all)
     })
-    dialog.window!!.apply {
-        setGravity(if (typing) Gravity.CENTER else Gravity.BOTTOM)
-        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-    }
-    dialog.show()
-    return dialog
 }

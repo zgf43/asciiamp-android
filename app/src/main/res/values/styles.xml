@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="background">#0B0F0C</color>
-    <color name="main">#5AF78E</color>
-    <color name="touch">#335AF78E</color>
+    <!-- What Android draws itself cannot follow the theme, so it is gray, which suits them all. -->
+    <color name="main">#8A938D</color>
+    <color name="touch">#338A938D</color>
 
     <style name="App" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/background</item>

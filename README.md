@@ -17,6 +17,7 @@ On a PC? There is also [asciiamp for the Windows terminal](https://github.com/zg
 - **Your own music**, by folder, album, artist or song, with a search that ignores
   accents
 - **Seven visualizers** that follow the sound you are hearing
+- **Ten color themes**, and every color can be your own
 - **Several queues**, each with its own song and place
 - **Playlists** that you can sort by dragging, and back up to a file
 - **A shuffle that keeps songs of the same artist apart** and does not bring songs
@@ -103,6 +104,16 @@ find each beat ahead of time and show it when it is heard.
 Is the picture early or late, perhaps on Bluetooth? Tap the name of the visualizer,
 then **Adjust the timing**. Bluetooth has a setting of its own.
 
+## Colors
+
+Tap the palette beside the search, or the name of the visualizer and then **Change the
+colors**. Choose one of ten themes, the same as in the Windows version. Below them you
+can change single colors: tap one, then pick a color or mix it with the sliders.
+
+Your own colors belong to the theme they were made in, so you can try another theme and
+come back. **Original colors** undoes them. Text that could not be read on your
+background is shown in black or white instead.
+
 ## Good to know
 
 - **Formats**: the app plays MP3, M4A/AAC, FLAC, Ogg Vorbis, Opus and WAV. It uses the
@@ -150,7 +161,8 @@ Written in Kotlin with plain Android views. The only library in the app is Googl
 | File | Job |
 |---|---|
 | `MainActivity.kt` | the screens, menus and gestures |
-| `Looks.kt`, `Covers.kt` | colors, icons and panels; album covers |
+| `Look.kt`, `ColorPanel.kt` | themes and own colors, and where they are chosen |
+| `Looks.kt`, `Covers.kt` | icons and panels; album covers |
 | `Library.kt` | finds the music, and sorts and searches it |
 | `PlayerService.kt` | plays in the background |
 | `Queues.kt`, `Playlists.kt` | what is remembered |

@@ -133,7 +133,7 @@ class MainActivity : Activity() {
             val row = rows[at]
             val chosen = row.track in picked
             val choosing = picked.isNotEmpty() && row.track != null
-            view.setBackgroundColor(if (at == moving) 0x405AF78E else if (chosen) 0x26F3C969 else if (row.playing) 0x1A5AF78E else 0)
+            view.setBackgroundColor(if (at == moving) veil(MAIN, 0x40) else if (chosen) veil(ACCENT, 0x26) else if (row.playing) veil(MAIN, 0x1A) else 0)
             val cover = view.getChildAt(0) as ImageView
             if (chosen) {
                 Covers.show(cover, null, R.drawable.ic_check)
@@ -195,10 +195,43 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         playlists = Playlists(File(filesDir, "playlists.json"))
+        Look.load(this)
+        draw()
+        if (!mayRead(this)) requestPermissions(arrayOf(MUSIC_PERMISSION), 0)
+    }
+
+    private fun draw() {
         setContentView(build())
+        val light = isLight(BACKGROUND)
+        @Suppress("DEPRECATION")
+        window.apply {
+            statusBarColor = BACKGROUND
+            navigationBarColor = BACKGROUND
+            // Dark symbols on a light background.
+            decorView.systemUiVisibility = if (light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+        }
         choose(tab)
         show()
-        if (!mayRead(this)) requestPermissions(arrayOf(MUSIC_PERMISSION), 0)
+    }
+
+    /** Draws everything in the new colors, with the same things open as before. */
+    private fun redraw() {
+        val words = search.text.toString()
+        val open = group
+        val name = playlist
+        val there = list.onSaveInstanceState()
+        val delay = scene.delay
+        scene.sleep()
+        draw()
+        scene.delay = delay
+        search.setText(words)
+        group = open
+        playlist = name
+        fill()
+        list.onRestoreInstanceState(there)
+        showPicked()
+        if (paged) { page.visibility = View.VISIBLE; lists.visibility = View.GONE }
+        window.decorView.requestApplyInsets()
     }
 
     override fun onStart() {
@@ -589,6 +622,7 @@ class MainActivity : Activity() {
             hint = "Name"
             setTextColor(TEXT)
             setHintTextColor(DIM_TEXT)
+            highlightColor = veil(MAIN, 0x55)
             background = framed(BACKGROUND, BORDER)
             setPadding(dp(12), dp(12), dp(12), dp(12))
             isSingleLine = true
@@ -839,6 +873,7 @@ class MainActivity : Activity() {
             background = null
             setTextColor(TEXT)
             setHintTextColor(DIM_TEXT)
+            highlightColor = veil(MAIN, 0x55)
             setPadding(dp(12), 0, 0, 0)
             setOnEditorActionListener { _, _, _ -> hideKeyboard(); true }
         }
@@ -852,20 +887,22 @@ class MainActivity : Activity() {
                 list.setSelection(0)
             }
         })
-        searching = FrameLayout(this).apply {
-            setPadding(dp(12), dp(8), dp(12), dp(4))
+        searching = LinearLayout(this).apply {
+            setPadding(dp(12), dp(8), dp(4), dp(4))
             addView(LinearLayout(context).apply {
                 background = framed(RAISED, 0)
                 gravity = Gravity.CENTER_VERTICAL
                 addView(ImageView(context).apply { setImageResource(R.drawable.ic_search); tint(DIM_TEXT) }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(14) })
                 addView(search, LinearLayout.LayoutParams(0, dp(48), 1f))
                 addView(clear, LinearLayout.LayoutParams(dp(48), dp(48)))
-            })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_colors, "Colors", ::askColors).apply { tint(DIM_TEXT) }, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
         list = ListView(this).apply {
             adapter = this@MainActivity.adapter
             isFastScrollEnabled = true
             divider = null
+            selector = touchable(null)
             setOnItemClickListener { _, _, at, _ -> 
                 hideKeyboard()
                 val row = rows[at]
@@ -933,7 +970,7 @@ class MainActivity : Activity() {
             setOnClickListener { SCENES.keys.toList().let { all -> show(all[(all.indexOf(kind) + 1) % all.size]) } }
         }
         picture = button("", null) {
-            panel("Visualizer", null, SCENES.keys.map { (if (it == scene.kind) "${shown(it)} (now)" else shown(it)) to { show(it) } } + ("adjust the timing" to ::askTiming), icon = R.drawable.ic_scene)
+            panel("Visualizer", null, SCENES.keys.map { (if (it == scene.kind) "${shown(it)} (now)" else shown(it)) to { show(it) } } + ("adjust the timing" to ::askTiming) + ("change the colors" to ::askColors), icon = R.drawable.ic_scene)
         }.apply { textSize = 14f; setTextColor(DIM_TEXT) }
         show(getPreferences(MODE_PRIVATE).getString("scene", null)?.takeIf { it in SCENES } ?: "lofi")
         line = SeekLine(this).apply {
@@ -1015,6 +1052,8 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    private fun askColors() { hideKeyboard(); ColorPanel(this, ::redraw) }
 
     /** Asks again, or opens the settings where Android no longer lets the app ask. */
     private fun allow() {

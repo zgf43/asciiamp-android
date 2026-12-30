@@ -9,8 +9,10 @@ import android.content.pm.ProviderInfo
 import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -100,6 +102,7 @@ class PlayerTest {
     private val screen get() = controller.get().window.decorView
 
     @Before fun open() {
+        app.getSharedPreferences("look", 0).edit().clear().commit()
         Trouble.reports.clear()
         Covers.read = { _, id -> if (id > 2) throw FileNotFoundException() else picture() } // only one album has a cover
         Robolectric.buildContentProvider(Songs::class.java).create(ProviderInfo().apply { authority = "media" })
@@ -720,6 +723,69 @@ class PlayerTest {
         picture("timing", ShadowDialog.getLatestDialog()!!.window!!.decorView)
         choose("ok")
         assertEquals(150, controller.get().getPreferences(0).getInt("delay", 0))
+    }
+
+    @Test fun themesAndOwnColorsAreKept() {
+        fun ground() = (controller.get().findViewById<ViewGroup>(android.R.id.content).getChildAt(0).background as ColorDrawable).color
+        fun panelPicture(name: String) = picture(name, ShadowDialog.getLatestDialog()!!.window!!.decorView)
+        fun press(name: String) {
+            panel().first { it.hasOnClickListeners() && (it.contentDescription ?: (it as? TextView)?.text)?.toString().equals(name, true) }.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        tap("albums")
+        tapRow(1)
+        tapRow(1)
+        settle { player.mediaItemCount == 2 }
+        tap("Open the player")
+        tap("Visualizer: ${all().filterIsInstance<SceneView>().single().kind}. Choose another.")
+        choose("change the colors")
+        panelPicture("colors")
+        press("Paper theme")
+        assertEquals(0xFFF6F1E4.toInt(), ground())
+        assertTrue(all().filterIsInstance<SceneView>().single().isShown) // the page is still open
+        assertEquals(2, list().count) // and below it the album
+        picture("paper-player")
+        back()
+        repeat(50) { pass() }
+        assertTrue(list().isShown && all().none { it is SceneView && it.isShown })
+        picture("paper-album")
+        assertTrue(controller.get().window.decorView.systemUiVisibility and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR != 0)
+
+        press("Purple theme")
+        press("Main color")
+        press("Color #ff8a5c")
+        assertEquals(0xFFFF8A5C.toInt(), MAIN)
+        val hue = panel().filterIsInstance<SeekBar>().first()
+        shadowOf(hue).onSeekBarChangeListener.onProgressChanged(hue, 180, true)
+        assertEquals(180f, FloatArray(3).also { Color.colorToHSV(MAIN, it) }[0], 1f)
+        panelPicture("picker")
+        press("ok")
+        press("Text color")
+        press("Color #2b2b2b")
+        assertTrue(contrast(TEXT, BACKGROUND) > 10) // dark on dark is not shown
+        press("original color")
+        press("ok")
+        val own = MAIN
+        press("Ocean theme")
+        assertEquals(0xFF4CC2FF.toInt(), MAIN)
+        press("Purple theme")
+        assertEquals(own, MAIN)
+        Look.load(app) // as after a restart
+        assertEquals(own, MAIN)
+        panelPicture("colors-own")
+        picture("purple-album")
+        press("original colors")
+        assertEquals(0xFFB98CFF.toInt(), MAIN)
+        press("ok")
+        back()
+        tap("songs")
+        for (name in THEMES.keys) {
+            for (part in listOf(TEXT, MAIN, ACCENT, DIM_TEXT)) assertTrue(name, contrast(part, BACKGROUND) >= 2)
+            tap("Colors")
+            press("$name theme")
+            press("ok")
+            picture("theme-$name")
+        }
     }
 
     @Test fun neverLosesPlaylistsSilently() {

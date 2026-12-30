@@ -27,9 +27,10 @@ object Covers {
         val side = view.context.dp(12)
         view.setPadding(side, side, side, side)
         view.setImageResource(icon)
-        view.tint(TEXT)
-        (view.background as GradientDrawable).setColor(
-            if (track == null) RAISED else Color.HSVToColor(floatArrayOf((plain(track.artist).hashCode() and 0xFFFF) % 360f, 0.35f, 0.30f)))
+        val tile = if (track == null) RAISED
+        else Color.HSVToColor(floatArrayOf((plain(track.artist).hashCode() and 0xFFFF) % 360f, 0.35f, if (isLight(BACKGROUND)) 0.85f else 0.30f))
+        view.tint(readable(TEXT, tile))
+        (view.background as GradientDrawable).setColor(tile)
         if (track == null || track.id in without) return
         val context = view.context.applicationContext
         reader.execute {

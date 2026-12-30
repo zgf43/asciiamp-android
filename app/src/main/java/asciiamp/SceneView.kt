@@ -2,28 +2,11 @@ package io.github.zgf43.asciiamp
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.Choreographer
 import android.view.View
 import android.widget.SeekBar
-
-/** Dim, then 16 steps from low over middle to high, then the highlight: the green theme. */
-private val PALETTE = IntArray(18) { i ->
-    fun mix(a: Int, b: Int, part: Float) = Color.rgb(
-        (Color.red(a) + (Color.red(b) - Color.red(a)) * part).toInt(),
-        (Color.green(a) + (Color.green(b) - Color.green(a)) * part).toInt(),
-        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * part).toInt(),
-    )
-    val way = (i - 1) / 15f * 2
-    when {
-        i == 0 -> 0xFF4C5750.toInt()
-        i == 17 -> 0xFFF4FFF7.toInt()
-        way < 1 -> mix(MAIN, 0xFFF3E969.toInt(), way)
-        else -> mix(0xFFF3E969.toInt(), 0xFFFF5F5F.toInt(), way - 1)
-    }
-}
 
 /** Draws the scene 30 times a second while there is music, and nothing once it has settled. */
 class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
@@ -116,7 +99,7 @@ class SceneView(context: Context) : View(context), Choreographer.FrameCallback {
                 val at = y * scene.width
                 val color = scene.colors[at + from]
                 while (x < scene.width && scene.colors[at + x] == color) x++
-                paint.color = PALETTE[color.toInt()]
+                paint.color = Look.shown.scene[color.toInt()]
                 canvas.drawText(scene.chars, at + from, x - from, left + from * cellWide, y * cellHigh + rise, paint)
             }
         }
