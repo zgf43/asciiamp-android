@@ -1,0 +1,170 @@
+# asciiamp for Android
+
+A music player for the songs on your phone, with visualizers drawn in plain ASCII
+that move to the beat.
+
+![The player with the Lofi, Sakura, Lanterns, Jellyfish, Vinyl and Donut visualizers](demo.gif)
+
+**[Download the APK](../../releases/latest)**
+
+For Android 8.0 or newer. No ads, no account and no tracking: the app does not even
+have permission to use the internet.
+
+On a PC? There is also [asciiamp for the Windows terminal](https://github.com/zgf43/asciiamp).
+
+## Features
+
+- **Your own music**, by folder, album, artist or song, with a search that ignores
+  accents
+- **Seven visualizers** that follow the sound you are hearing
+- **Several queues**, each with its own song and place
+- **Playlists** that you can sort by dragging, and back up to a file
+- **A shuffle that keeps songs of the same artist apart** and does not bring songs
+  back early
+- **Plays on in the background**, with controls on the lock screen and on headphones
+- **Carries on** with the song and the spot where you left it
+
+![Albums, a queue and the player](preview.png)
+
+*The pictures show made-up songs.*
+
+## Install
+
+1. On your phone, download `asciiamp-android.apk` from the
+   [latest release](../../releases/latest).
+2. Open the file. Android asks whether your browser may install apps; allow it.
+3. Open asciiamp and let it see your music.
+
+To update, install the newer file over the old one. Playlists and queues stay.
+
+## Is it safe? Android warned me
+
+Android warns about every app that does not come from the Play Store, and Play
+Protect may add that it does not know this one. You do not have to take my word that
+it is fine:
+
+- **Read the code.** All of it is on this page.
+- **Look at the permissions.** Android itself keeps an app to them. This one may read
+  your music, keep playing in the background, and see whether there is a network,
+  which the playback library asks for. It may not use the internet.
+- **Check your download.** Every [release](../../releases) lists the SHA-256 checksum
+  of its file.
+- **Build it yourself**, as described below, and never use my file at all.
+
+> [!NOTE]
+> **Installing may take an extra step.** Since September 2026, Google asks developers
+> to prove who they are, also outside the Play Store. It began in Brazil, Indonesia,
+> Singapore and Thailand, and Google plans the rest of the world for 2027. I am not
+> verified. Where the rule applies, Android offers an "advanced flow" for apps of
+> unverified developers, or you can install with a computer and `adb`. Google
+> [explains it here](https://developer.android.com/developer-verification).
+
+## Finding your way
+
+| Do this | To |
+|---|---|
+| Tap a song | play it, and the rest of the list after it |
+| Tap the three dots | play next, add to a queue or playlist, go to the album or artist |
+| Hold a song | select several |
+| Swipe left or right | go to the next tab, or back out of an album |
+| Swipe up on the small player | open the big one; swipe down to close it |
+| Drag `=` | move a song in a queue or playlist; tap it to move without dragging |
+| Tap the visualizer | see the next one; tap its name to choose from a list |
+
+## Queues
+
+A tap on a song replaces the queue in use. To keep that one, choose **Play in new
+queue** from the three dots instead. In the Queue tab, the arrow changes to another
+queue, which goes on where you left it.
+
+## Playlists
+
+Uninstalling the app deletes its playlists. To keep them, open the Playlists tab, tap
+the three dots at the top and choose **Back up playlists**. **Restore a backup** in the
+same place brings them back. It only adds what is missing and never removes anything.
+Songs that were moved to another folder are found again by their file name.
+
+A backup holds the names and places of your songs, not the music.
+
+## The visualizers
+
+- **Lofi**: a girl with headphones nods to the beat by her window, while the city
+  outside plays the pitches. The cat does not care.
+- **Sakura**: a cherry tree in bloom under the moon. Every beat shakes petals loose.
+- **Lanterns**: paper lanterns rise over a mountain lake. One leaves on every beat.
+- **Jellyfish**: they swim with the beat, and every tentacle waves to its own pitch.
+- **Vinyl**: a record with the music in its grooves. The arm nods with the beat.
+- **Donut**: turns in 3D. Every beat gives it a push, and it bulges where it is loud.
+- **Bars**: the classic, one bar for every pitch.
+
+Android gives the app the sound a moment before you hear it. asciiamp uses that to
+find each beat ahead of time and show it when it is heard.
+
+Is the picture early or late, perhaps on Bluetooth? Tap the name of the visualizer,
+then **Adjust the timing**. Bluetooth has a setting of its own.
+
+## Good to know
+
+- **Formats**: the app plays MP3, M4A/AAC, FLAC, Ogg Vorbis, Opus and WAV. It uses the
+  decoders of your phone, so this can differ a little between phones.
+- **Missing songs?** Files of 0 bytes are left out and counted at the end of the song
+  list. Others may not be in Android's own list of music yet.
+- **A song does not play?** Tap "Some songs did not play. See why?" and copy the report
+  into an [issue](../../issues). It names the song and your phone's model.
+- **New app**: it has been used on only one phone so far. If something is wrong on
+  yours, please tell me.
+
+## Build the app yourself
+
+You need [Git](https://git-scm.com), a
+[JDK](https://adoptium.net) 21 or newer, and the Android SDK, which comes with
+[Android Studio](https://developer.android.com/studio). In PowerShell:
+
+```powershell
+git clone https://github.com/zgf43/asciiamp-android
+cd asciiamp-android
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+.\gradlew.bat assembleDebug
+```
+
+Your own app is then `app\build\outputs\apk\debug\app-debug.apk`. On Linux and macOS,
+use `./gradlew` and set `ANDROID_HOME` to where your SDK is.
+
+It is signed with your key instead of mine, and Android does not install one over the
+other. Back up your playlists and uninstall the old one first.
+
+## Tests
+
+```powershell
+.\gradlew.bat testDebugUnitTest
+```
+
+They run on the PC, on a simulated phone. Pictures of the screens end up in
+`app\build\screens`.
+
+## How it works
+
+Written in Kotlin with plain Android views. The only library in the app is Google's
+[Media3](https://developer.android.com/media/media3), with what it needs itself.
+
+| File | Job |
+|---|---|
+| `MainActivity.kt` | the screens, menus and gestures |
+| `Looks.kt`, `Covers.kt` | colors, icons and panels; album covers |
+| `Library.kt` | finds the music, and sorts and searches it |
+| `PlayerService.kt` | plays in the background |
+| `Queues.kt`, `Playlists.kt` | what is remembered |
+| `Shuffle.kt` | the shuffled order |
+| `Heard.kt` | copies the sound, and knows which moment is being heard |
+| `Rhythm.kt` | finds the tempo and the beats |
+| `Spectrum.kt`, `Fft.kt` | how loud each pitch is |
+| `Scene.kt`, `Lofi.kt`, `Scenes.kt` | the visualizers |
+| `SceneView.kt` | draws them 30 times a second |
+| `Trouble.kt` | why a song did not play |
+
+They are in `app/src/main/java/asciiamp`.
+
+## License
+
+[GPL-3.0](LICENSE): you may use, change and share asciiamp. If you share a changed
+version, its source code must be available under the same license.

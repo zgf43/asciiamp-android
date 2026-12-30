@@ -1,4 +1,9 @@
+import java.util.Properties
+
 plugins { id("com.android.application") }
+
+// Where the key of the published app is. Without it everything but a signed release can still be built.
+val signing = providers.environmentVariable("ASCIIAMP_SIGNING").orNull?.let { path -> Properties().apply { file(path).reader().use(::load) } }
 
 android {
     namespace = "io.github.zgf43.asciiamp"
@@ -8,9 +13,19 @@ android {
         applicationId = "io.github.zgf43.asciiamp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.0-test"
+        versionCode = 13
+        versionName = "1.0.0"
     }
+    if (signing != null) {
+        val key = signingConfigs.create("published") {
+            storeFile = file(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("password")
+            keyAlias = "asciiamp"
+            keyPassword = storePassword
+        }
+        buildTypes.getByName("release").signingConfig = key
+    }
+    dependenciesInfo.includeInApk = false // it is encrypted, so nobody but Google could read it
     buildFeatures { buildConfig = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
