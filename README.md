@@ -36,7 +36,17 @@ On a PC? There is also [asciiamp for the Windows terminal](https://github.com/zg
 2. Open the file. Android asks whether your browser may install apps; allow it.
 3. Open asciiamp and let it see your music.
 
-To update, install the newer file over the old one. Playlists and queues stay.
+### Updating
+
+Install the newer file over the old one. Playlists and queues stay.
+
+- **By hand**: in the Songs tab, tap the three dots at the top, then **Check for updates**. That shows
+  your version and opens the download page in your browser. The app itself never goes
+  online, so it cannot tell you about a new version.
+- **By itself**: [Obtainium](https://github.com/ImranR98/Obtainium) is a free app by
+  someone else that watches GitHub for new versions and installs them. Add
+  `https://github.com/zgf43/asciiamp-android` in it. Android may still ask you to
+  confirm.
 
 ## Is it safe? Android warned me
 
@@ -118,6 +128,8 @@ background is shown in black or white instead.
 
 - **Formats**: the app plays MP3, M4A/AAC, FLAC, Ogg Vorbis, Opus and WAV. It uses the
   decoders of your phone, so this can differ a little between phones.
+- **No artist or title in the file?** Then they are taken from its name
+  (`Artist - Title [video id].opus`). The app never changes your files.
 - **Missing songs?** Files of 0 bytes are left out and counted at the end of the song
   list. Others may not be in Android's own list of music yet.
 - **A song does not play?** Tap "Some songs did not play. See why?" and copy the report

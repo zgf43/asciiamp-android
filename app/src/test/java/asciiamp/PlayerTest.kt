@@ -56,6 +56,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 
+private var tagless: String? = null // the title that the phone makes up for song 4, from its file
+
 /** A phone with a few made-up songs. */
 class Songs : ContentProvider() {
     override fun onCreate() = true
@@ -64,7 +66,7 @@ class Songs : ContentProvider() {
             addRow(arrayOf(1L, "Neon Backspace", "The Carriage Returns", "Night Shift", 7L, 2, "/storage/emulated/0/Music/Night Shift/02.mp3", 9L))
             addRow(arrayOf(2L, "Escape Sequence", "Tilde Pool", "Night Shift", 7L, 1, "/storage/emulated/0/Music/Night Shift/01.mp3", 9L))
             addRow(arrayOf(3L, "carrier Tone", "Tilde Pool", "Dial-up", 8L, 1, "/storage/emulated/0/Music/Dial-up/a.flac", 0L))
-            addRow(arrayOf(4L, null, "<unknown>", null, 9L, 0, "/storage/emulated/0/Download/found.ogg", 9L))
+            addRow(arrayOf(4L, tagless, "<unknown>", null, 9L, 0, "/storage/emulated/0/Download/${tagless ?: "found"}.ogg", 9L))
             addRow(arrayOf(5L, "Hollow 4", "Tilde Pool", "Dial-up", 8L, 2, "/storage/emulated/0/Music/Dial-up/b.mp3", 0L))
         }
     /** The list calls 3 and 5 empty, but only 5 is. */
@@ -171,7 +173,7 @@ class PlayerTest {
     }
 
     @Test fun findsMusicAndPutsItInOrder() {
-        assertEquals(listOf("carrier Tone", "Escape Sequence", "found.ogg", "Neon Backspace", "1 empty file left out"), titles())
+        assertEquals(listOf("carrier Tone", "Escape Sequence", "found", "Neon Backspace", "1 empty file left out"), titles())
         val covers = { all(list()).filterIsInstance<ImageView>().mapNotNull { it.drawable as? BitmapDrawable } }
         settle { covers().size == 2 } // the others get a tile
         picture("songs")
@@ -185,6 +187,21 @@ class PlayerTest {
         assertEquals(listOf("Escape Sequence", "Neon Backspace"), titles()) // by track number
         back()
         assertEquals(3, list().count)
+    }
+
+    @Test fun songsWithoutTagsGetTheirNamesFromTheFile() {
+        for ((stem, names) in mapOf(
+            "Alvaro Soler - Sofia [qaZ0oAh4evU]" to ("Alvaro Soler" to "Sofia"),
+            "Becky G, Bad Bunny - Mayores (Official Video) [GMFewiplIbw]" to ("Becky G, Bad Bunny" to "Mayores (Official Video)"),
+            "A - B - C" to ("A" to "B - C"), "01 - Intro" to ("" to "Intro"), "Song [live]" to ("" to "Song [live]"),
+            "AC-DC" to ("" to "AC-DC"), " - Odd" to ("" to "- Odd"), "[qaZ0oAh4evU]" to ("" to "[qaZ0oAh4evU]"),
+        )) assertEquals(stem, names, namesFromFile(stem))
+        tagless = "Alvaro Soler - Sofia [qaZ0oAh4evU]"
+        try {
+            val song = loadLibrary(controller.get()).tracks.single { it.id == 4L }
+            assertEquals("Alvaro Soler" to "Sofia", song.artist to song.title)
+            assertEquals("Tilde Pool", loadLibrary(controller.get()).tracks.single { it.id == 2L }.artist) // tags go first
+        } finally { tagless = null }
     }
 
     @Test fun aTapPlaysTheAlbumFromThere() {
@@ -357,7 +374,7 @@ class PlayerTest {
 
     @Test fun picksSeveralSongsForAPlaylist() {
         pressLong(0)
-        assertEquals(listOf("carrier Tone, selected", "Escape Sequence, not selected", "found.ogg, not selected", "Neon Backspace, not selected", "1 empty file left out"), titles())
+        assertEquals(listOf("carrier Tone, selected", "Escape Sequence, not selected", "found, not selected", "Neon Backspace, not selected", "1 empty file left out"), titles())
         tapRow(3)
         tapRow(2)
         tapRow(2) // and off again
@@ -394,6 +411,20 @@ class PlayerTest {
         tap("More for the selected songs")
         choose("add to queue")
         settle { player.mediaItemCount == 1 }
+    }
+
+    @Test fun checkingForUpdatesOpensTheBrowser() {
+        tap("songs")
+        tap("More for this list")
+        assertTrue(panel().any { (it as? TextView)?.text?.toString() == "asciiamp ${BuildConfig.VERSION_NAME}" })
+        picture("updates", ShadowDialog.getLatestDialog()!!.window!!.decorView)
+        choose("check for updates")
+        val asked = shadowOf(controller.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, asked.action)
+        assertEquals("https://github.com/zgf43/asciiamp-android/releases/latest", "${asked.data}")
+        tap("albums")
+        tapRow(0) // not in an album
+        assertFalse(all().any { it.isShown && it.contentDescription == "More for this list" })
     }
 
     private fun panel() = all(ShadowDialog.getLatestDialog()!!.window!!.decorView)
@@ -637,9 +668,9 @@ class PlayerTest {
         assertFalse(all(list()).any { it.isShown && it.contentDescription == "Move carrier Tone" }) // only where there is an order to change
         tap("playlists")
         tapRow(0)
-        assertEquals(listOf("carrier Tone", "Escape Sequence", "found.ogg"), titles().map { it.removeSuffix(", playing") })
+        assertEquals(listOf("carrier Tone", "Escape Sequence", "found"), titles().map { it.removeSuffix(", playing") })
         drag(2, -2)
-        assertEquals(listOf("found.ogg", "carrier Tone", "Escape Sequence"), titles().map { it.removeSuffix(", playing") })
+        assertEquals(listOf("found", "carrier Tone", "Escape Sequence"), titles().map { it.removeSuffix(", playing") })
         assertEquals(listOf("found.ogg", "a.flac", "01.mp3"), Playlists(file)["Trip"].map { it.substringAfterLast('/') })
         picture("playlist")
     }

@@ -462,7 +462,7 @@ class MainActivity : Activity() {
         heading.visibility = if (group != null || whole || queued || listed) View.VISIBLE else View.GONE
         for (button in starting) button.visibility = if (queued || listed) View.GONE else View.VISIBLE
         queues.visibility = if (queued) View.VISIBLE else View.GONE
-        dots.visibility = if (queued || listed) View.VISIBLE else View.GONE
+        dots.visibility = if (queued || listed || whole) View.VISIBLE else View.GONE
         out.visibility = if (group == null) View.GONE else View.VISIBLE
         headline.text = when {
             queued -> all!!.names[all.now]
@@ -567,6 +567,13 @@ class MainActivity : Activity() {
         if (names.isEmpty()) return askName("New playlist", "", ::add)
         panel("Add to playlist", null, listOf("+ new playlist" to { askName("New playlist", "", ::add) }) + names.map { it to { add(it) } }, icon = R.drawable.ic_playlist)
     }
+
+    private fun moreApp() = panel("asciiamp ${BuildConfig.VERSION_NAME}", about("The app never goes online. This opens its page in your browser, where you can see if there is a newer version."), listOf(
+        "check for updates" to {
+            try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/zgf43/asciiamp-android/releases/latest"))) }
+            catch (e: ActivityNotFoundException) { say("This phone has no browser") }
+        },
+    ))
 
     private fun morePlaylists() = panel("Playlists", about("A backup is a file that stays when asciiamp is uninstalled. Keep it in Downloads or in the cloud."), listOf(
         "back up playlists" to {
@@ -860,7 +867,7 @@ class MainActivity : Activity() {
                 inSight().takeIf { it.isNotEmpty() }?.let { player?.shuffleModeEnabled = true; play(it, it.indices.random()) }
             }.apply { tint(MAIN) })
             queues = icon(R.drawable.ic_down, "Change the queue", ::showQueues).apply { tint(MAIN) }
-            dots = icon(R.drawable.ic_more, "More for this list") { if (tab == 0) moreQueue() else morePlaylists() }
+            dots = icon(R.drawable.ic_more, "More for this list") { when (tab) { 0 -> moreQueue(); 5 -> morePlaylists(); else -> moreApp() } }
             for (button in starting + queues + dots) addView(button, LinearLayout.LayoutParams(dp(52), dp(52)))
         }
         search = EditText(this).apply {

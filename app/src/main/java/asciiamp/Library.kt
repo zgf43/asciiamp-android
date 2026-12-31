@@ -28,6 +28,20 @@ fun matches(text: String, search: String) = plain(search).split(' ').all { it in
 
 const val UNKNOWN_ARTIST = "Unknown artist"
 
+private val VIDEO_ID = Regex("\\s*\\[[\\w-]{11}]$")
+
+/**
+ * Guesses artist and title from the name of a file; the artist is "" when unknown. The same as in library.py
+ * of the desktop player: understands "Artist - Title [video id]", as saved by yt-dlp, and "01 - Title".
+ */
+fun namesFromFile(stem: String): Pair<String, String> {
+    val text = stem.replace(VIDEO_ID, "").trim().ifEmpty { stem }
+    val artist = text.substringBefore(" - ", "").trim()
+    val title = text.substringAfter(" - ").trim()
+    if (artist.isEmpty() || title.isEmpty()) return "" to text
+    return (if (artist.all(Char::isDigit)) "" else artist) to title
+}
+
 data class Group(val name: String, val detail: String, val tracks: List<Track>)
 
 fun folders(tracks: List<Track>) = tracks.groupBy { it.path.substringBeforeLast('/') }
@@ -70,7 +84,10 @@ fun loadLibrary(context: Context): Library {
                 it.getString(column)?.takeUnless { text -> text.isBlank() || text == "<unknown>" } ?: other
             if (it.getLong(7) == 0L && isEmpty(context, it.getLong(0))) { empty++; continue }
             val path = text(6, "/unknown")
-            tracks += Track(it.getLong(0), text(1, path.substringAfterLast('/')), text(2, UNKNOWN_ARTIST),
+            val stem = path.substringAfterLast('/').substringBeforeLast('.')
+            val (artist, title) = namesFromFile(stem)
+            // Without a title in the file, the phone gives the name of the file.
+            tracks += Track(it.getLong(0), text(1, stem).let { given -> if (given == stem) title else given }, text(2, artist.ifEmpty { UNKNOWN_ARTIST }),
                 text(3, "Unknown album"), it.getLong(4), it.getInt(5), path)
         }
     }
