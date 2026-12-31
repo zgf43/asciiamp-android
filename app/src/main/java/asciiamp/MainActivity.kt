@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Parcelable
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -80,6 +81,7 @@ class MainActivity : Activity() {
     private var sections = emptyList<Pair<String, Int>>() // letters, and the row where each begins
     private var place: Parcelable? = null // where the list was before a group was opened
     private val picked = linkedSetOf<Track>() // while there are any, a tap on a song picks it
+    private var leaving = emptyList<Track>() // while Android asks whether to delete them
     private var grabbed = -1 // the row whose handle was touched
     private var moving = -1 // where that row is now, once it follows the finger
     private var finger = 0f
@@ -161,7 +163,8 @@ class MainActivity : Activity() {
                 setOnClickListener { askWhere(at) } // for who cannot drag
             }
             view.getChildAt(3).apply {
-                visibility = if (row.options.isEmpty() || choosing) View.INVISIBLE else View.VISIBLE
+                // The slider for long lists is in this place. So only playlists have the dots, and the handles stay clear of it.
+                visibility = if (movable()) View.INVISIBLE else if (tab == 5 && group == null) View.VISIBLE else View.GONE
                 contentDescription = "More for ${row.title}"
                 setOnClickListener { more(row) }
             }
@@ -173,7 +176,7 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER_VERTICAL
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS // or the row itself could not be tapped
         addView(cover(), LinearLayout.LayoutParams(dp(48), dp(48)).apply { setMargins(dp(12), dp(7), dp(14), dp(7)) })
-        addView(column(label(16f, TEXT), label(13f, DIM_TEXT)), LinearLayout.LayoutParams(0, -2, 1f))
+        addView(column(label(16f, TEXT), label(13f, DIM_TEXT)), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(16) })
         addView(icon(R.drawable.ic_move, null) {}.apply { tint(DIM_TEXT); isFocusable = false }, LinearLayout.LayoutParams(dp(44), dp(56)))
         addView(icon(R.drawable.ic_more, null) {}.apply { tint(DIM_TEXT); isFocusable = false }, LinearLayout.LayoutParams(dp(52), dp(56)))
     }
@@ -267,8 +270,16 @@ class MainActivity : Activity() {
     private fun load() {
         thread {
             val found = loadLibrary(this)
-            runOnUiThread { tracks = found.tracks; hollow = found.empty; fill(); show() }
+            runOnUiThread { tracks = found.tracks; hollow = found.empty; fill(); show(); hint() }
         }
+    }
+
+    /** Once, because nothing on the screen shows that a song can be held. */
+    private fun hint() {
+        val saved = getPreferences(MODE_PRIVATE)
+        if (tracks.isEmpty() || saved.getBoolean("hinted", false)) return
+        say("Hold a song to add, delete or do more with it")
+        saved.edit().putBoolean("hinted", true).apply()
     }
 
     @Deprecated("The replacement needs Android 13")
@@ -476,7 +487,7 @@ class MainActivity : Activity() {
             !mayRead(this) -> "asciiamp needs to see your music.\n\n[ allow ]"
             tab == 0 -> "The queue is empty.\nTap a song to start."
             words.isNotEmpty() -> "Nothing found for \"$words\"."
-            tab == 5 && group == null -> "No playlists yet.\nTap the three dots beside a song to start one."
+            tab == 5 && group == null -> "No playlists yet.\nHold a song, then add it to one."
             group != null -> "This playlist is empty."
             else -> "No music found on this phone."
         }
@@ -507,13 +518,20 @@ class MainActivity : Activity() {
     private fun morePicked() {
         val what = picked.toList()
         val name = playlist
-        val taking: Options = if (name == null) emptyList()
-        else listOf("remove from playlist" to { if (keep { playlists.remove(name, what.map { it.path }) }) unpick() })
-        panel(count(what.size), null, adding(what, "Selected songs").take(3).map { (words, act) -> words to { act(); unpick() } } + taking)
+        val one = what.singleOrNull()
+        val title = one?.title ?: count(what.size)
+        val taking: Options = when {
+            name != null -> listOf("remove from playlist" to { if (keep { playlists.remove(name, what.map { it.path }) }) unpick() })
+            tab == 0 -> listOf("remove from queue" to { PlayerService.shared?.remove(what); unpick() })
+            else -> emptyList()
+        }
+        // Adding to a playlist has a button of its own beside this menu.
+        val others = adding(what, one?.title ?: "Selected songs").take(3) + (one?.let(::visiting) ?: emptyList())
+        panel(title, null, others.map { (words, act) -> words to { act(); unpick() } } + taking + deleting(what))
     }
 
     private fun songs(from: List<Track>, now: String?) = from.mapIndexed { i, track ->
-        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, adding(listOf(track), track.title) + taking(track) + visiting(track) + picking(track), track) { play(from, i) }
+        Row(track.title, "${track.artist} - ${track.album}", "${track.id}" == now, emptyList(), track) { play(from, i) }
     }
 
     private fun groups(from: List<Group>) = from.map {
@@ -551,11 +569,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun taking(track: Track): Options {
-        val name = playlist ?: return emptyList()
-        return listOf("remove from playlist" to { keep { playlists.remove(name, listOf(track.path)) }; Unit })
-    }
-
     private fun choosePlaylist(what: List<Track>, done: () -> Unit = {}) {
         fun add(name: String) {
             var added = 0
@@ -591,6 +604,7 @@ class MainActivity : Activity() {
 
     @Deprecated("The replacement needs another library")
     override fun onActivityResult(code: Int, result: Int, answer: Intent?) {
+        if (code == DELETE) { if (result == RESULT_OK && leaving.isNotEmpty()) deleted(leaving); return }
         val file = answer?.data
         if (result != RESULT_OK || file == null) return
         val text = if (code == BACKUP) playlists.backup() else ""
@@ -668,15 +682,38 @@ class MainActivity : Activity() {
             val about = player.getMediaItemAt(i).mediaMetadata
             val track = known[player.getMediaItemAt(i).mediaId]
             Row("${about.title}", "${about.artist}", i == player.currentMediaItemIndex,
-                listOf("remove from queue" to { player.removeMediaItem(i) }) +
-                    listOfNotNull(track).flatMap { listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it) + picking(it) }, track) {
+                listOf("remove from queue" to { player.removeMediaItem(i) }), track) {
                 player.seekToDefaultPosition(i)
                 start(player)
             }
         }
     }
 
-    private fun picking(track: Track): Options = listOf("select several" to { if (track !in picked) pick(track) })
+    /** Android itself asks the user before it deletes anything. Before Android 11 it could not do that. */
+    private fun deleting(what: List<Track>): Options = if (Build.VERSION.SDK_INT < 30) emptyList() else listOf("delete from phone" to {
+        if (what.size > 2000) say("Android deletes 2000 songs at a time at most")
+        else {
+            leaving = what
+            val question = MediaStore.createDeleteRequest(contentResolver, what.map { songUri(it.id) })
+            startIntentSenderForResult(question.intentSender, DELETE, null, 0, 0, 0)
+        }
+    })
+
+    /** Takes songs that were just deleted out of everything that still has them. */
+    private fun deleted(gone: List<Track>) {
+        PlayerService.shared?.remove(gone)
+        tracks -= gone.toSet()
+        picked.clear()
+        showPicked()
+        val open = group
+        if (open != null && playlist == null) {
+            val left = open.tracks - gone.toSet()
+            if (left.isEmpty()) leave() else group = open.copy(tracks = left)
+        }
+        val paths = gone.map { it.path }.toSet()
+        if (keep { for (name in playlists.names) if (playlists[name].any { it in paths }) playlists.remove(name, paths.toList()) })
+            say("Deleted ${if (gone.size == 1) gone[0].title else count(gone.size)}")
+    }
 
     private fun visiting(track: Track): Options = listOf(
         "go to album" to { albums(tracks).find { track in it.tracks }?.let { visit(2, it) }; Unit },
@@ -1026,7 +1063,7 @@ class MainActivity : Activity() {
                 addView(picture, LinearLayout.LayoutParams(0, dp(48), 1f))
                 addView(icon(R.drawable.ic_more, "More for this song") {
                     val id = player?.currentMediaItem?.mediaId
-                    tracks.find { "${it.id}" == id }?.let { panel(it.title, null, listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it)) }
+                    tracks.find { "${it.id}" == id }?.let { panel(it.title, null, listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it) + deleting(listOf(it))) }
                 }, LinearLayout.LayoutParams(dp(56), dp(48)))
             })
             addView(scene, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -1085,5 +1122,6 @@ class MainActivity : Activity() {
     private companion object {
         const val BACKUP = 1
         const val RESTORE = 2
+        const val DELETE = 3
     }
 }

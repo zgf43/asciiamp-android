@@ -1,5 +1,8 @@
 package io.github.zgf43.asciiamp
 
+import android.os.Bundle
+import android.content.ClipData
+import android.app.PendingIntent
 import android.app.Activity
 import android.content.ComponentName
 import android.content.ContentProvider
@@ -56,6 +59,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 
+private var asked: Bundle? = null // what Android was asked to delete
+
 private var tagless: String? = null // the title that the phone makes up for song 4, from its file
 
 /** A phone with a few made-up songs. */
@@ -69,6 +74,11 @@ class Songs : ContentProvider() {
             addRow(arrayOf(4L, tagless, "<unknown>", null, 9L, 0, "/storage/emulated/0/Download/${tagless ?: "found"}.ogg", 9L))
             addRow(arrayOf(5L, "Hollow 4", "Tilde Pool", "Dial-up", 8L, 2, "/storage/emulated/0/Music/Dial-up/b.mp3", 0L))
         }
+    override fun call(method: String, about: String?, extras: Bundle?): Bundle {
+        asked = extras
+        val question = PendingIntent.getActivity(context, 0, Intent("question"), PendingIntent.FLAG_IMMUTABLE)
+        return Bundle().apply { putParcelable("result", question) }
+    }
     /** The list calls 3 and 5 empty, but only 5 is. */
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val file = File.createTempFile("song", null).apply { if (uri.lastPathSegment != "5") writeText("sound"); deleteOnExit() }
@@ -361,10 +371,13 @@ class PlayerTest {
         broken.delete()
     }
 
-    /** Open the menu of a row, then choose. */
+    /** Hold a row, then choose. */
     private fun hold(row: Int, choice: String) {
-        (list().adapter.getView(row, null, list()) as ViewGroup).getChildAt(3).performClick()
-        choose(choice)
+        pressLong(row)
+        val more = "More for the selected songs"
+        if (all().none { it.isShown && it.contentDescription == more }) choose(choice) // not a song
+        else if (choice == "add to playlist") tap(choice)
+        else { tap(more); choose(choice) }
     }
 
     private fun pressLong(row: Int) {
@@ -403,7 +416,7 @@ class PlayerTest {
 
         tap("albums") // albums still open while picking
         tapRow(1)
-        hold(0, "select several")
+        pressLong(0)
         back()
         assertFalse(shows("selected"))
         assertTrue(reads("Night Shift")) // back only stopped the picking
@@ -425,6 +438,83 @@ class PlayerTest {
         tap("albums")
         tapRow(0) // not in an album
         assertFalse(all().any { it.isShown && it.contentDescription == "More for this list" })
+    }
+
+    @Suppress("DEPRECATION")
+    private fun answerDelete(result: Int): List<String> {
+        val clip = asked!!.getParcelable<ClipData>("clip_data")!!
+        shadowOf(controller.get()).internalCallDispatchActivityResult(null, 3, result, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        return List(clip.itemCount) { clip.getItemAt(it).uri.lastPathSegment!! }
+    }
+
+    @Test fun theSliderCoversNothingThatCanBeTapped() {
+        fun shown(row: Int, part: Int) = (list().adapter.getView(row, null, list()) as ViewGroup).getChildAt(part).visibility
+        assertTrue(said("Hold a song"))
+        for (name in listOf("songs", "albums", "artists", "folders")) { tap(name); assertEquals(name, View.GONE, shown(0, 3)) }
+        tap("songs")
+        pressLong(1)
+        tap("More for the selected songs")
+        picture("holding")
+        picture("held", ShadowDialog.getLatestDialog()!!.window!!.decorView)
+        choose("go to artist")
+        assertFalse(shows("selected"))
+        assertTrue(reads("Tilde Pool"))
+        player.setMediaItems(loadLibrary(app).tracks.map { it.toItem() })
+        back()
+        tap("queue")
+        settle { list().count == 4 }
+        assertEquals(View.VISIBLE, shown(0, 2)) // the handle, with room beside it for the slider
+        assertEquals(View.INVISIBLE, shown(0, 3))
+        hold(1, "remove from queue")
+        settle { list().count == 3 }
+        assertFalse("Escape Sequence" in titles())
+    }
+
+    @Test fun deletesSongsWhenAndroidMay() {
+        val file = File(app.filesDir, "playlists.json")
+        val night = "/storage/emulated/0/Music/Night Shift"
+        Playlists(file).apply { add("Trip", listOf("$night/02.mp3", "$night/01.mp3", "/gone.mp3")) }
+        controller.recreate()
+        settle { list().count == 5 && controller.get().player != null }
+        tap("albums")
+        tapRow(1)
+        // Not started: these songs hold no sound, so the player would skip them.
+        player.setMediaItems(albums(loadLibrary(app).tracks)[1].tracks.map { it.toItem() })
+        settle { titles()[0] == "Escape Sequence, playing" }
+
+        hold(0, "delete from phone")
+        assertEquals(listOf("2"), answerDelete(Activity.RESULT_CANCELED))
+        assertTrue(shows("1 selected"))
+        back()
+        assertEquals(listOf("Escape Sequence, playing", "Neon Backspace"), titles())
+        assertEquals(2, player.mediaItemCount)
+
+        hold(0, "delete from phone")
+        picture("deleting")
+        answerDelete(Activity.RESULT_OK)
+        settle { player.mediaItemCount == 1 }
+        assertEquals("1", player.currentMediaItem!!.mediaId) // the next one goes on
+        settle { titles() == listOf("Neon Backspace, playing") } // still in the album
+        assertTrue(said("Deleted Escape Sequence"))
+        assertEquals(listOf("$night/02.mp3", "/gone.mp3"), Playlists(file)["Trip"]) // others that are missing stay
+
+        back()
+        tap("songs")
+        pressLong(0)
+        pressLong(1)
+        tap("More for the selected songs")
+        choose("delete from phone")
+        assertEquals(listOf("3", "4"), answerDelete(Activity.RESULT_OK))
+        assertFalse(shows("selected"))
+        assertEquals(listOf("Neon Backspace, playing", "1 empty file left out"), titles())
+
+        tap("albums")
+        tapRow(0)
+        hold(0, "delete from phone")
+        answerDelete(Activity.RESULT_OK)
+        assertEquals(0, player.mediaItemCount)
+        assertTrue(shows("No music found")) // the empty album has closed
     }
 
     private fun panel() = all(ShadowDialog.getLatestDialog()!!.window!!.decorView)
@@ -480,7 +570,8 @@ class PlayerTest {
     }
 
     @Test fun findsTheWayToTheAlbumAndBack() {
-        tap("More for Neon Backspace")
+        pressLong(3)
+        tap("More for the selected songs")
         picture("menu", ShadowDialog.getLatestDialog()!!.window!!.decorView)
         choose("go to album")
         assertEquals(listOf("Escape Sequence", "Neon Backspace"), titles())

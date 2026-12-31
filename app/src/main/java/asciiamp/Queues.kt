@@ -96,6 +96,12 @@ class Queues(private val player: ExoPlayer, private val context: Context) {
         restore(tracks)
     }
 
+    /** Takes songs out of the queue in use. The others leave them out when they are opened. */
+    fun remove(tracks: List<Track>) {
+        val ids = tracks.map { "${it.id}" }.toSet()
+        for (i in player.mediaItemCount - 1 downTo 0) if (player.getMediaItemAt(i).mediaId in ids) player.removeMediaItem(i)
+    }
+
     /** Adds songs at the end of a queue that is waiting. */
     fun add(which: Int, tracks: List<Track>) {
         val queue = other(which)

@@ -75,8 +75,9 @@ it is fine:
 | Do this | To |
 |---|---|
 | Tap a song | play it, and the rest of the list after it |
-| Tap the three dots | play next, add to a queue or playlist, go to the album or artist |
-| Hold a song | select several |
+| Hold a song | select it; tap others to select them too |
+| Then tap the three dots in the bar below | play next, add to a queue, go to the album or artist, or delete. **Add to playlist** is beside them |
+| Hold a folder, album or artist | play all of its songs, or add them to a queue or playlist |
 | Swipe left or right | go to the next tab, or back out of an album |
 | Swipe up on the small player | open the big one; swipe down to close it |
 | Drag `=` | move a song in a queue or playlist; tap it to move without dragging |
@@ -85,7 +86,7 @@ it is fine:
 ## Queues
 
 A tap on a song replaces the queue in use. To keep that one, choose **Play in new
-queue** from the three dots instead. In the Queue tab, the arrow changes to another
+queue** instead: hold the song and tap the three dots. In the Queue tab, the arrow changes to another
 queue, which goes on where you left it.
 
 ## Playlists
@@ -96,6 +97,11 @@ same place brings them back. It only adds what is missing and never removes anyt
 Songs that were moved to another folder are found again by their file name.
 
 A backup holds the names and places of your songs, not the music.
+
+## Deleting songs
+
+Hold a song, tap the three dots in the bar below and choose **Delete from phone**. Android
+asks before anything is deleted. It cannot be undone. This needs Android 11 or newer.
 
 ## The visualizers
 
@@ -129,7 +135,8 @@ background is shown in black or white instead.
 - **Formats**: the app plays MP3, M4A/AAC, FLAC, Ogg Vorbis, Opus and WAV. It uses the
   decoders of your phone, so this can differ a little between phones.
 - **No artist or title in the file?** Then they are taken from its name
-  (`Artist - Title [video id].opus`). The app never changes your files.
+  (`Artist - Title [video id].opus`). The app never changes your files;
+  it only deletes a song when you tell it to.
 - **Missing songs?** Files of 0 bytes are left out and counted at the end of the song
   list. Others may not be in Android's own list of music yet.
 - **A song does not play?** Tap "Some songs did not play. See why?" and copy the report
