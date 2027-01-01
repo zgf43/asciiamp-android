@@ -3,7 +3,7 @@
 A music player for the songs on your phone, with visualizers drawn in plain ASCII
 that move to the beat.
 
-![The player with the Lofi, Sakura, Lanterns, Jellyfish, Vinyl and Donut visualizers](demo.gif)
+![The player with the Cats, Lofi, Sakura, Lanterns, Jellyfish and Vinyl visualizers](demo.gif)
 
 **[Download the APK](../../releases/latest)**
 
