@@ -48,6 +48,35 @@ class SceneTest {
         repeat(30) { step(it, false); assertEquals(still, text(scene)) }
     }
 
+    @Test fun catsSingWhenItIsLoudAndSleepWhenItIsQuiet() {
+        for ((height, heads) in listOf(40 to 5, 26 to 3)) {
+            val scene = Cats(44, height)
+            fun faces(eyes: String) = text(scene).lines().sumOf { line -> Regex(Regex.escape(eyes)).findAll(line).count() }
+            repeat(60) { scene.draw(FloatArray(Scene.BANDS) { 0.9f }, it % 15 == 0, it % 15 / 15f, 1 / 30f) }
+            assertEquals(text(scene), heads, faces("O") + faces("w"))
+            assertTrue(text(scene), "|\\" in text(scene)) // notes
+            repeat(150) { scene.draw(FloatArray(Scene.BANDS), false, null, 1 / 30f) }
+            assertEquals(text(scene), heads, faces("-   -"))
+            assertTrue(text(scene), "z" in text(scene))
+        }
+    }
+
+    /** The desktop player gives the same number for this song. */
+    @Test fun measuresLoudnessLikeTheDesktopPlayer() {
+        val song = testSong()
+        val one = Meter(44100, 1).apply { song.forEach(::add) }.lufs()!!
+        assertEquals(-19.97f, one, 0.1f)
+        val both = Meter(44100, 2).apply { song.forEach { add(it); add(it) } }.lufs()!!
+        assertEquals(one, both, 1e-3f) // one channel plays on both sides
+        assertEquals(one - 6.02f, Meter(44100, 1).apply { song.forEach { add(it / 2) } }.lufs()!!, 0.05f)
+        // What the standard says for a full tone on one side.
+        val tone = Meter(48000, 2).apply { repeat(48000 * 3) { add(sin(2 * PI * 997 * it / 48000).toFloat()); add(0f) } }.lufs()!!
+        assertEquals(-3.01f, tone, 0.05f)
+        assertNull(Meter(44100, 2).apply { repeat(200_000) { add(0f) } }.lufs())
+        assertEquals(0.5f, Leveler.gainFor(-7.98f), 0.01f)
+        assertEquals(1f, Leveler.gainFor(-30f)) // it cannot get louder than it is
+    }
+
     @Test fun everySizeFits() {
         for ((name, make) in SCENES) for ((w, h) in listOf(1 to 1, 44 to 26, 44 to 60, 130 to 26, 7 to 3, 3 to 50)) {
             val scene = make(w, h)

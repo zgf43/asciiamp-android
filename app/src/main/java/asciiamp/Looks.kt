@@ -73,6 +73,7 @@ private val MENU_ICONS = mapOf(
     "add to playlist" to R.drawable.ic_playlist, "+ new playlist" to R.drawable.ic_add, "go to album" to R.drawable.ic_album,
     "go to artist" to R.drawable.ic_artist, "rename" to R.drawable.ic_edit,
     "delete from phone" to R.drawable.ic_delete, "delete playlist" to R.drawable.ic_delete, "yes, delete it" to R.drawable.ic_delete, "cancel" to R.drawable.ic_close,
+    "full screen" to R.drawable.ic_full, "even loudness" to R.drawable.ic_volume, "turn it on" to R.drawable.ic_check, "turn it off" to R.drawable.ic_close,
     "ok" to R.drawable.ic_check, "remove from queue" to R.drawable.ic_close, "remove from playlist" to R.drawable.ic_close,
 )
 

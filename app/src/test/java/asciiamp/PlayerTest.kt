@@ -115,6 +115,8 @@ class PlayerTest {
 
     @Before fun open() {
         app.getSharedPreferences("look", 0).edit().clear().commit()
+        app.getSharedPreferences("loudness", 0).edit().clear().commit()
+        Leveler.measurer = { _, _ -> null }
         Trouble.reports.clear()
         Covers.read = { _, id -> if (id > 2) throw FileNotFoundException() else picture() } // only one album has a cover
         Robolectric.buildContentProvider(Songs::class.java).create(ProviderInfo().apply { authority = "media" })
@@ -830,6 +832,133 @@ class PlayerTest {
         assertEquals("/new.mp3", lists["Trip"][0])
         assertEquals("/gone.mp3", lists["Trip"][2])
         assertThrows(IOException::class.java) { lists.restore("{\"playlists\": {\"a\": 3}}", emptyList()) }
+    }
+
+    @Test fun loudSongsAreTurnedDown() {
+        var asked = 0
+        Leveler.measurer = { _, _ -> asked++; if (asked == 1) -8f else -20f }
+        player.setMediaItems(loadLibrary(app).tracks.take(2).map { it.toItem() }) // these files cannot be played, only measured
+        settle { abs(player.volume - 0.5f) < 0.01f }
+        settle { asked == 2 } // the next song, ahead of time
+        repeat(20) { pass() }
+        tap("songs")
+        tap("More for this list")
+        choose("even loudness")
+        assertTrue(panel().any { (it as? TextView)?.text?.contains("turned down by 6 dB") == true })
+        picture("loudness", ShadowDialog.getLatestDialog()!!.window!!.decorView)
+        player.seekToNextMediaItem()
+        settle { player.volume == 1f } // a quiet one stays as it is
+        player.seekToPreviousMediaItem()
+        settle { abs(player.volume - 0.5f) < 0.01f }
+        assertEquals(2, asked) // once for each
+        choose("turn it off")
+        settle { player.volume == 1f }
+        assertFalse(app.getSharedPreferences("loudness", 0).getBoolean("on", true))
+    }
+
+    @Test fun theSleepTimerFadesAndStops() {
+        val song = File.createTempFile("good", ".wav").apply { writeBytes(File("src/test/resources/song.wav").readBytes()) }
+        player.setMediaItems(List(3) { MediaItem.fromUri(Uri.fromFile(song)) })
+        player.repeatMode = Player.REPEAT_MODE_ALL
+        player.prepare()
+        settle { controller.get().player!!.mediaItemCount == 3 }
+        val sleep = PlayerService.sleep!!
+        tap("Open the player")
+        tap("Sleep timer is off")
+        picture("sleep", ShadowDialog.getLatestDialog()!!.window!!.decorView)
+        choose("15 minutes")
+        assertEquals(15, sleep.left)
+        tap("Sleep timer: 15 minutes left")
+        choose("turn it off")
+        assertFalse(sleep.on)
+        back()
+        repeat(40) { pass() } // the simulated phone never rests while the picture moves
+        player.play()
+        settle { player.isPlaying }
+        sleep.after(1)
+        fun wait(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(seconds, TimeUnit.SECONDS)
+        wait(35)
+        assertTrue(player.playWhenReady)
+        val loud = player.volume
+        wait(15)
+        assertTrue("${player.volume} of $loud", player.volume < 0.4f * loud && player.playWhenReady)
+        wait(12)
+        assertFalse(player.playWhenReady)
+        assertFalse(sleep.on)
+        assertTrue(player.volume > 0f) // for when it goes on
+
+        sleep.after(1) // and paused through the end of it
+        wait(1)
+        SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 90_000)
+        player.play()
+        repeat(20) { pass() }
+        assertTrue(player.playWhenReady)
+        player.pause()
+        song.delete()
+    }
+
+    @Test fun theMusicCanStopAfterThisSong() {
+        val song = File.createTempFile("good", ".wav").apply {
+            val bytes = File("src/test/resources/song.wav").readBytes().copyOf(44 + 2 * 88200)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(4, bytes.size - 8).putInt(40, bytes.size - 44)
+            writeBytes(bytes)
+        }
+        player.setMediaItems(List(3) { MediaItem.fromUri(Uri.fromFile(song)) })
+        player.prepare()
+        player.play()
+        PlayerService.sleep!!.afterThisSong()
+        settle { !player.playWhenReady }
+        assertEquals(0, player.currentMediaItemIndex)
+        assertFalse(PlayerService.sleep!!.on) // only once
+        player.play()
+        settle { player.currentMediaItemIndex == 1 && player.isPlaying }
+        player.pause()
+        song.delete()
+    }
+
+    @Test fun thePictureFillsTheScreenWhenThePhoneIsTurned() {
+        tapRow(3)
+        tap("Open the player")
+        val scene = all().filterIsInstance<SceneView>().single()
+        val small = scene.height
+        controller.get().onConfigurationChanged(android.content.res.Configuration(controller.get().resources.configuration).apply { orientation = 2 })
+        repeat(20) { pass() }
+        assertTrue(scene.height > small && scene.height > screen.height * 0.9)
+        assertFalse(shows("Cats") || all().any { it.isShown && it is SeekLine })
+        scene.performClick() // a tap still shows the next one
+        assertEquals("sakura", scene.kind)
+        back()
+        repeat(20) { pass() }
+        assertEquals(small, scene.height)
+        assertTrue(scene.isShown && reads("sakura"))
+        tap("Visualizer: sakura. Choose another.")
+        choose("full screen")
+        assertFalse(reads("sakura"))
+        picture("full")
+        controller.get().onConfigurationChanged(android.content.res.Configuration(controller.get().resources.configuration).apply { orientation = 1 })
+        assertTrue(reads("sakura"))
+        back()
+        assertTrue(list().isShown)
+    }
+
+    @Test @Config(qualifiers = "w891dp-h411dp-land-420dpi") fun theScenesFillAWideScreen() {
+        tapRow(3)
+        tap("Open the player")
+        tap("Visualizer: lofi. Choose another.")
+        choose("full screen")
+        val scene = all().filterIsInstance<SceneView>().single()
+        val song = testSong()
+        val sound = ByteBuffer.allocate(song.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (value in song) sound.putShort((value * 32768).toInt().toShort())
+        sound.flip()
+        Heard.write(sound, 0, 44100, 1, C.ENCODING_PCM_16BIT)
+        Heard.playing(true)
+        for (name in SCENES.keys) {
+            for (frame in 750 until 890) { Heard.at(frame * 1_000_000L / 30); scene.listen(1 / 30f) }
+            picture("wide-$name")
+            scene.performClick()
+        }
+        Heard.playing(false)
     }
 
     @Test fun theTimingOfThePictureCanBeSet() {

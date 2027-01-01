@@ -16,7 +16,9 @@ On a PC? There is also [asciiamp for the Windows terminal](https://github.com/zg
 
 - **Your own music**, by folder, album, artist or song, with a search that ignores
   accents
-- **Seven visualizers** that follow the sound you are hearing
+- **Eight visualizers** that follow the sound you are hearing, full screen if you like
+- **Even loudness**, so that no song is much louder than the one before
+- **A sleep timer** that fades the music out
 - **Ten color themes**, and every color can be your own
 - **Several queues**, each with its own song and place
 - **Playlists** that you can sort by dragging, and back up to a file
@@ -82,6 +84,8 @@ it is fine:
 | Swipe up on the small player | open the big one; swipe down to close it |
 | Drag `=` | move a song in a queue or playlist; tap it to move without dragging |
 | Tap the visualizer | see the next one; tap its name to choose from a list |
+| Turn the phone sideways in the big player | see only the visualizer; swipe down or go back to see the buttons |
+| Tap the moon in the big player | stop the music after 15 to 90 minutes, or after this song |
 
 ## Queues
 
@@ -110,15 +114,27 @@ asks before anything is deleted. It cannot be undone. This needs Android 11 or n
 - **Sakura**: a cherry tree in bloom under the moon. Every beat shakes petals loose.
 - **Lanterns**: paper lanterns rise over a mountain lake. One leaves on every beat.
 - **Jellyfish**: they swim with the beat, and every tentacle waves to its own pitch.
+- **Cats**: a choir on a fence. Each cat sings its own pitches and falls asleep when
+  there are none.
 - **Vinyl**: a record with the music in its grooves. The arm nods with the beat.
 - **Donut**: turns in 3D. Every beat gives it a push, and it bulges where it is loud.
 - **Bars**: the classic, one bar for every pitch.
+
+For the whole screen, turn the phone sideways. If its rotation is locked, tap the name
+of the visualizer and choose **Full screen**.
 
 Android gives the app the sound a moment before you hear it. asciiamp uses that to
 find each beat ahead of time and show it when it is heard.
 
 Is the picture early or late, perhaps on Bluetooth? Tap the name of the visualizer,
 then **Adjust the timing**. Bluetooth has a setting of its own.
+
+## Even loudness
+
+Some songs are made much louder than others. asciiamp measures each song once, in the
+background, and turns loud ones down to the level that streaming services use. Quiet
+songs stay as they are, and your files are never changed. To turn it off, tap the three
+dots at the top of the Songs tab, then **Even loudness**.
 
 ## Colors
 
@@ -187,9 +203,11 @@ Written in Kotlin with plain Android views. The only library in the app is Googl
 | `Queues.kt`, `Playlists.kt` | what is remembered |
 | `Shuffle.kt` | the shuffled order |
 | `Heard.kt` | copies the sound, and knows which moment is being heard |
+| `Loudness.kt` | measures how loud songs are, and evens them out |
+| `Sleeper.kt` | the sleep timer |
 | `Rhythm.kt` | finds the tempo and the beats |
 | `Spectrum.kt`, `Fft.kt` | how loud each pitch is |
-| `Scene.kt`, `Lofi.kt`, `Scenes.kt` | the visualizers |
+| `Scene.kt`, `Lofi.kt`, `Cats.kt`, `Scenes.kt` | the visualizers |
 | `SceneView.kt` | draws them 30 times a second |
 | `Trouble.kt` | why a song did not play |
 

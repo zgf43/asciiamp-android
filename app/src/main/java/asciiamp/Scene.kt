@@ -70,5 +70,5 @@ abstract class Scene(val width: Int, val height: Int) {
 
 val SCENES: Map<String, (Int, Int) -> Scene> = linkedMapOf(
     "lofi" to ::Lofi, "sakura" to ::Sakura, "lanterns" to ::Lanterns, "jellyfish" to ::Jellyfish,
-    "vinyl" to ::Vinyl, "donut" to ::Donut, "bars" to ::Bars,
+    "cats" to ::Cats, "vinyl" to ::Vinyl, "donut" to ::Donut, "bars" to ::Bars,
 )

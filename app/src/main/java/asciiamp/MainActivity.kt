@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.media.AudioDeviceInfo
@@ -29,6 +30,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -87,6 +89,7 @@ class MainActivity : Activity() {
     private var finger = 0f
     private val slack by lazy { ViewConfiguration.get(this).scaledTouchSlop }
     private var paged = false // whether the page with the scene is open
+    private var full = false // whether the scene has the whole screen
     internal var player: Player? = null
         private set
     private var connection: ListenableFuture<MediaController>? = null
@@ -111,6 +114,8 @@ class MainActivity : Activity() {
     private lateinit var amount: TextView
     private lateinit var lists: View
     private lateinit var page: View
+    private lateinit var around: List<View> // everything on the page but the scene
+    private lateinit var moon: ImageButton
     private lateinit var small: View
     private lateinit var scene: SceneView
     private lateinit var picture: Button
@@ -234,6 +239,7 @@ class MainActivity : Activity() {
         list.onRestoreInstanceState(there)
         showPicked()
         if (paged) { page.visibility = View.VISIBLE; lists.visibility = View.GONE }
+        fill(full)
         window.decorView.requestApplyInsets()
     }
 
@@ -285,6 +291,7 @@ class MainActivity : Activity() {
     @Deprecated("The replacement needs Android 13")
     override fun onBackPressed() {
         when {
+            full -> fill(false)
             paged -> turn(false)
             picked.isNotEmpty() -> unpick()
             group != null -> leave()
@@ -305,7 +312,7 @@ class MainActivity : Activity() {
                 val sideways = abs(x) > far && abs(x) > 2 * abs(y)
                 val upright = abs(y) > far && abs(y) > 2 * abs(x)
                 when {
-                    paged -> if (upright && y > 0 && inside(scene, from)) turn(false) else return false
+                    paged -> if (!upright || y < 0 || !inside(scene, from)) return false else if (full) fill(false) else turn(false)
                     upright && y < 0 && inside(small, from) -> turn(true)
                     !sideways || !inside(list.parent as View, from) -> return false
                     group != null -> if (x > 0) leave() else return false
@@ -581,7 +588,8 @@ class MainActivity : Activity() {
         panel("Add to playlist", null, listOf("+ new playlist" to { askName("New playlist", "", ::add) }) + names.map { it to { add(it) } }, icon = R.drawable.ic_playlist)
     }
 
-    private fun moreApp() = panel("asciiamp ${BuildConfig.VERSION_NAME}", about("The app never goes online. This opens its page in your browser, where you can see if there is a newer version."), listOf(
+    private fun moreApp() = panel("asciiamp ${BuildConfig.VERSION_NAME}", about("The app never goes online. To check for updates, it opens its page in your browser."), listOf(
+        "even loudness" to ::askLoudness,
         "check for updates" to {
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/zgf43/asciiamp-android/releases/latest"))) }
             catch (e: ActivityNotFoundException) { say("This phone has no browser") }
@@ -781,6 +789,7 @@ class MainActivity : Activity() {
 
     private fun turn(toPlayer: Boolean) {
         if (toPlayer == paged) return
+        fill(false)
         paged = toPlayer
         page.visibility = View.VISIBLE
         lists.visibility = View.VISIBLE
@@ -790,6 +799,53 @@ class MainActivity : Activity() {
             (if (toPlayer) lists else page).visibility = View.GONE
         }
         show()
+    }
+
+    /** On its side, the phone shows only the picture. */
+    override fun onConfigurationChanged(now: Configuration) {
+        super.onConfigurationChanged(now)
+        if (paged) fill(now.orientation == Configuration.ORIENTATION_LANDSCAPE)
+    }
+
+    /** Gives the scene the whole screen, or takes it back. */
+    private fun fill(whole: Boolean) {
+        full = whole
+        for (view in around) view.visibility = if (whole) View.GONE else View.VISIBLE
+        if (Build.VERSION.SDK_INT >= 30) window.insetsController?.apply {
+            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (whole) hide(WindowInsets.Type.systemBars()) else show(WindowInsets.Type.systemBars())
+        } else @Suppress("DEPRECATION") window.decorView.apply {
+            val bars = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            systemUiVisibility = if (whole) systemUiVisibility or bars else systemUiVisibility and bars.inv()
+        }
+        val saved = getPreferences(MODE_PRIVATE)
+        if (!whole || saved.getBoolean("filled", false)) return
+        say("Swipe down or go back to see the buttons")
+        saved.edit().putBoolean("filled", true).apply()
+    }
+
+    private fun askSleep() {
+        val sleep = PlayerService.sleep ?: return
+        val now = if (sleep.atEndOfSong) "The music stops after this song." else if (sleep.on) "The music stops in ${minutes(sleep.left)}." else "The music gets quieter at the end, then stops."
+        val off: Options = if (sleep.on) listOf("turn it off" to { sleep.off(); show(); say("The sleep timer is off") }) else emptyList()
+        panel("Sleep timer", about(now), off + listOf(15, 30, 45, 60, 90).map { length ->
+            minutes(length) to { sleep.after(length); show(); say("The music stops in ${minutes(length)}") }
+        } + ("After this song" to { sleep.afterThisSong(); show(); say("The music stops after this song") }), icon = R.drawable.ic_moon)
+    }
+
+    private fun minutes(count: Int) = if (count == 1) "1 minute" else "$count minutes"
+
+    private fun askLoudness() {
+        val level = PlayerService.loudness ?: return
+        val quieter = level.quieter
+        val song = when {
+            !level.on || player?.currentMediaItem == null -> ""
+            quieter == null -> "\n\nThis song is not measured yet."
+            quieter < 0.5f -> "\n\nThis song plays as loud as it is."
+            else -> "\n\nThis song is turned down by %.0f dB.".format(quieter)
+        }
+        panel("Even loudness is ${if (level.on) "on" else "off"}", about("Turns loud songs down, so that you don't have to reach for the volume. Your files are not changed.$song"),
+            listOf((if (level.on) "turn it off" else "turn it on") to { level.on = !level.on; say("Even loudness is ${if (level.on) "on" else "off"}") }, "cancel" to {}))
     }
 
     private fun show(kind: String) {
@@ -868,6 +924,13 @@ class MainActivity : Activity() {
         tick()
     }
 
+    private fun showSleep() {
+        val sleep = PlayerService.sleep
+        moon.tint(if (sleep?.on == true) MAIN else DIM_TEXT)
+        val spoken = if (sleep?.on != true) "Sleep timer is off" else if (sleep.atEndOfSong) "Sleep timer: after this song" else "Sleep timer: ${minutes(sleep.left)} left"
+        if (moon.contentDescription != spoken) moon.contentDescription = spoken
+    }
+
     private fun tick() {
         val player = player ?: return
         if (!dragging) {
@@ -876,6 +939,7 @@ class MainActivity : Activity() {
             thin.max = line.max
             thin.progress = line.progress
         }
+        showSleep()
         if (player.isPlaying) clock.postDelayed(::tick, 500)
     }
 
@@ -1014,7 +1078,7 @@ class MainActivity : Activity() {
             setOnClickListener { SCENES.keys.toList().let { all -> show(all[(all.indexOf(kind) + 1) % all.size]) } }
         }
         picture = button("", null) {
-            panel("Visualizer", null, SCENES.keys.map { (if (it == scene.kind) "${shown(it)} (now)" else shown(it)) to { show(it) } } + ("adjust the timing" to ::askTiming) + ("change the colors" to ::askColors), icon = R.drawable.ic_scene)
+            panel("Visualizer", null, SCENES.keys.map { (if (it == scene.kind) "${shown(it)} (now)" else shown(it)) to { show(it) } } + ("full screen" to { fill(true) }) + ("adjust the timing" to ::askTiming) + ("change the colors" to ::askColors), icon = R.drawable.ic_scene)
         }.apply { textSize = 14f; setTextColor(DIM_TEXT) }
         show(getPreferences(MODE_PRIVATE).getString("scene", null)?.takeIf { it in SCENES } ?: "lofi")
         line = SeekLine(this).apply {
@@ -1053,19 +1117,24 @@ class MainActivity : Activity() {
             addView(covers[1], LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(14) })
             addView(column(titles[1], details[1]), LinearLayout.LayoutParams(0, -2, 1f))
         }
+        moon = icon(R.drawable.ic_moon, null, ::askSleep)
+        val top = LinearLayout(this).apply {
+            addView(icon(R.drawable.ic_down, "Close the player") { turn(false) }, LinearLayout.LayoutParams(dp(56), dp(48)))
+            addView(View(context), LinearLayout.LayoutParams(dp(48), 0)) // so that the name stays in the middle
+            addView(picture, LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(moon, LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(icon(R.drawable.ic_more, "More for this song") {
+                val id = player?.currentMediaItem?.mediaId
+                tracks.find { "${it.id}" == id }?.let { panel(it.title, null, listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it) + deleting(listOf(it))) }
+            }, LinearLayout.LayoutParams(dp(56), dp(48)))
+        }
+        around = listOf(top, about, line, controls)
         page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setBackgroundColor(BACKGROUND)
             isClickable = true // so that nothing below it can be touched
-            addView(LinearLayout(this@MainActivity).apply {
-                addView(icon(R.drawable.ic_down, "Close the player") { turn(false) }, LinearLayout.LayoutParams(dp(56), dp(48)))
-                addView(picture, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(icon(R.drawable.ic_more, "More for this song") {
-                    val id = player?.currentMediaItem?.mediaId
-                    tracks.find { "${it.id}" == id }?.let { panel(it.title, null, listOf("add to playlist" to { choosePlaylist(listOf(it)) }) + visiting(it) + deleting(listOf(it))) }
-                }, LinearLayout.LayoutParams(dp(56), dp(48)))
-            })
+            addView(top)
             addView(scene, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(about)
             addView(line, LinearLayout.LayoutParams(-1, dp(48)))

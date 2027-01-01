@@ -24,6 +24,8 @@ class PlayerService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private lateinit var queues: Queues
     private lateinit var session: MediaSession
+    private lateinit var leveler: Leveler
+    private lateinit var sleeper: Sleeper
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -32,6 +34,10 @@ class PlayerService : MediaSessionService() {
         queues = Queues(player, this)
         player.addListener(Saver(queues))
         shared = queues
+        leveler = Leveler(player, this).also(player::addListener)
+        sleeper = Sleeper(player, leveler).also(player::addListener)
+        loudness = leveler
+        sleep = sleeper
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         session = MediaSession.Builder(this, player).setSessionActivity(open).setCallback(OnlyMusic).build()
         thread {
@@ -44,7 +50,11 @@ class PlayerService : MediaSessionService() {
 
     override fun onDestroy() {
         shared = null
+        loudness = null
+        sleep = null
         queues.save()
+        sleeper.off()
+        leveler.close()
         session.release()
         player.release()
         super.onDestroy()
@@ -53,6 +63,10 @@ class PlayerService : MediaSessionService() {
     /** The app and the player live in one process, so the screen can use the queues directly. */
     companion object {
         var shared: Queues? = null
+            private set
+        var loudness: Leveler? = null
+            private set
+        var sleep: Sleeper? = null
             private set
     }
 
